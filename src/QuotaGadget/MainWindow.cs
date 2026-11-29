@@ -17,7 +17,7 @@ internal sealed partial class MainWindow
     private readonly string cachePath;
     private readonly Dictionary<Account, CachedQuota> cache;
     private readonly Dictionary<Account, string> errors = [];
-    private readonly AntigravityQuota antigravity = new();
+    private readonly AntigravityQuota antigravity;
     private readonly Dictionary<Account, AccountIdentity> identities = [];
     private readonly Dictionary<Account, Task> pending = [];
     private readonly CancellationTokenSource lifetime = new();
@@ -41,8 +41,9 @@ internal sealed partial class MainWindow
 
     internal MainWindow(Config? settings = null, string? configPath = null, HttpMessageHandler? handler = null,
         string? startupKey = null, Func<CancellationToken, Task<CliUpdateResult>>? updateClis = null,
-        Func<List<Account>>? discoverDefaults = null)
+        Func<List<Account>>? discoverDefaults = null, AntigravityQuota? antigravity = null)
     {
+        this.antigravity = antigravity ?? new();
         this.startupKey = startupKey;
         this.updateClis = updateClis;
         this.configPath = Path.GetFullPath(configPath ?? Config.FilePath);
@@ -120,6 +121,7 @@ internal sealed partial class MainWindow
         SetStatus(null);
         config.Accounts.Add(a);
         if (!Save()) { config.Accounts.Remove(a); return false; }
+        if (a.Provider == Provider.Antigravity) antigravity.InvalidateTier();
         Render();
         if (!refreshing) RefreshAll();
         else StartFetch(a);
@@ -165,9 +167,10 @@ internal sealed partial class MainWindow
         selected = config.Accounts.IndexOf(account);
     }
 
-    private async void RefreshAll()
+    private async void RefreshAll(bool manual = false)
     {
         if (closing || refreshing) return;
+        if (manual) antigravity.InvalidateTier();
         refreshing = true;
         SetTimer(hwnd, SpinTimer, 60, 0);
         try

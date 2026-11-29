@@ -202,18 +202,21 @@ internal static class Login
         await process.WaitForExitAsync();
     }
 
-    internal static async Task<JsonObject?> AcpRequest(Process process, int id, string request, CancellationToken ct)
+    internal static async Task<JsonObject?> AcpRequest(Process process, int id, string request, CancellationToken ct) =>
+        (await TryAcpRequest(process, id, request, ct)).Reply;
+
+    internal static async Task<(bool Answered, JsonObject? Reply)> TryAcpRequest(Process process, int id, string request, CancellationToken ct)
     {
         try
         {
             await process.StandardInput.WriteLineAsync(request.AsMemory(), ct);
             while (await process.StandardOutput.ReadLineAsync(ct) is { } line)
             {
-                if (TryAcpReply(line, id, out var reply)) return reply;
+                if (TryAcpReply(line, id, out var reply)) return (true, reply);
             }
         }
         catch (IOException) { ct.ThrowIfCancellationRequested(); } // The CLI can exit between requests.
-        return null;
+        return (false, null);
     }
 
     // A matching error ends the request, while unrelated messages can precede its reply.

@@ -444,6 +444,70 @@ public partial class WindowTests
         }
     });
 
+    [Fact]
+    public void ManualRefreshButtonAndMenuRefreshAntigravityTierWhileTimerKeepsCache() => OnDispatcher(() =>
+    {
+        using var fixture = new TempDirectory("QuotaGadget tier manual ");
+        string script = fixture.WriteScript("agy.cmd", """
+            @echo off
+            if "%~1"=="--version" (
+                echo 1.5.13
+                exit /b 0
+            )
+            if "%~1"=="acp" goto acp
+            echo {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.8}]}]}}}
+            exit /b 0
+            :acp
+            >>"%~dp0sessions.txt" echo session
+            set /p init=
+            echo {"id":1,"result":{"protocolVersion":1}}
+            set /p session=
+            type "%~dp0reply.json"
+            """);
+        void SetReply(string tierId) => File.WriteAllText(fixture.PathFor("reply.json"),
+            """{"id":2,"result":{"_meta":{"antigravity":{"tier":{"id":"TIER_ID"}}}}}""".Replace("TIER_ID", tierId) + Environment.NewLine);
+
+        var account = new Account(Provider.Antigravity, "");
+        var accounts = new List<Account> { account };
+        string configPath = fixture.PathFor("accounts.json");
+        string cachePath = fixture.PathFor("cache.json");
+        string sessions = fixture.PathFor("sessions.txt");
+        new Config { Accounts = accounts }.Save(configPath);
+        SetReply("g1-ultra-lite-tier");
+
+        var quota = new AntigravityQuota(findCli: () => script, fetchDesktop: _ => throw new NotSupportedException());
+        var window = new MainWindow(configPath: configPath, antigravity: quota);
+        try
+        {
+            window.Show();
+            PumpUntil(() => !window.Refreshing && window.Layout.Cards[0].Tier == "Ultra Lite");
+            Assert.Single(File.ReadAllLines(sessions));
+            Assert.Equal("Ultra Lite", QuotaCache.Load(cachePath, accounts)[account].Tier);
+
+            SetReply("g1-ultra-tier");
+            SendMessageW(window.Handle, 0x113, 1, 0); // RefreshTimer (5-minute automatic poll)
+            PumpUntil(() => !window.Refreshing);
+            Assert.Equal("Ultra Lite", window.Layout.Cards[0].Tier);
+            Assert.Single(File.ReadAllLines(sessions));
+
+            Click(window, window.Layout.ButtonX(Part.Refresh) + 12, 15);
+            PumpUntil(() => !window.Refreshing && window.Layout.Cards[0].Tier == "Ultra");
+            Assert.Equal(2, File.ReadAllLines(sessions).Length);
+            Assert.Equal("Ultra", QuotaCache.Load(cachePath, accounts)[account].Tier);
+
+            SetReply("g1-pro-tier");
+            window.Menu(-1).Single(m => m.Label == "Refresh now").Invoke();
+            PumpUntil(() => !window.Refreshing && window.Layout.Cards[0].Tier == "Pro");
+            Assert.Equal(3, File.ReadAllLines(sessions).Length);
+            Assert.Equal("Pro", QuotaCache.Load(cachePath, accounts)[account].Tier);
+        }
+        finally
+        {
+            CloseWindow(window);
+            PumpUntil(() => window.Handle == 0);
+        }
+    });
+
     public enum LoginResult { Added, Duplicate, Cancelled, Failed }
 
     [Theory]

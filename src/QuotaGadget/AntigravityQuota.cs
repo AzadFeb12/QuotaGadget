@@ -30,7 +30,13 @@ internal sealed class AntigravityQuota(TimeProvider? clock = null, Func<string>?
         return desktop.Error == null ? desktop : cli;
     }
 
-    internal void InvalidateVersion() => installed = null;
+    internal void InvalidateVersion()
+    {
+        installed = null;
+        nextTierLookup = default;
+    }
+
+    internal void InvalidateTier() => nextTierLookup = default;
 
     private async Task<AccountQuota> TryFetchCliAsync(string? email, CancellationToken ct)
     {
@@ -66,12 +72,17 @@ internal sealed class AntigravityQuota(TimeProvider? clock = null, Func<string>?
         bool accountChanged = !string.Equals(email, tierEmail, StringComparison.OrdinalIgnoreCase);
         if (installed >= new Version(1, 4, 0) && (now >= nextTierLookup || accountChanged))
         {
-            if (accountChanged) tier = null;
+            if (accountChanged)
+            {
+                tier = null;
+                nextTierLookup = default;
+            }
             tierEmail = email;
-            nextTierLookup = now.AddHours(6);
             var lookup = LookupTier(exe, deadline.Token);
             await Task.WhenAll(usage, lookup);
-            tier = await lookup;
+            var (replied, hasResult, reported) = await lookup;
+            if (replied) nextTierLookup = now.AddHours(6);
+            if (hasResult) tier = reported;
         }
         var report = await usage;
         if (report == null) return AccountQuota.Fail("Check agy login or connection");
@@ -79,7 +90,7 @@ internal sealed class AntigravityQuota(TimeProvider? clock = null, Func<string>?
         return quota.Error == null ? quota with { Tier = tier, Email = email } : quota;
     }
 
-    private static async Task<string?> LookupTier(string exe, CancellationToken ct)
+    private static async Task<(bool Replied, bool HasResult, string? Tier)> LookupTier(string exe, CancellationToken ct)
     {
         using var tierTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         tierTimeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -87,11 +98,11 @@ internal sealed class AntigravityQuota(TimeProvider? clock = null, Func<string>?
         {
             return await ReadTier(exe, tierTimeout.Token);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
-        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException) { return null; }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return default; }
+        catch (Exception ex) when (ex is Win32Exception or IOException or UnauthorizedAccessException) { return default; }
     }
 
-    private static async Task<string?> ReadTier(string exe, CancellationToken ct)
+    private static async Task<(bool Replied, bool HasResult, string? Tier)> ReadTier(string exe, CancellationToken ct)
     {
         var dir = Directory.CreateTempSubdirectory("QuotaGadget-");
         try
@@ -105,16 +116,18 @@ internal sealed class AntigravityQuota(TimeProvider? clock = null, Func<string>?
             using var process = Login.StartHidden(start, ct);
             try
             {
-                if (await Login.InitializeAcp(process, ct) == null) return null;
+                if (await Login.InitializeAcp(process, ct) == null) return default;
                 var session = new JsonObject
                 {
                     ["jsonrpc"] = "2.0", ["id"] = 2, ["method"] = "session/new",
                     ["params"] = new JsonObject { ["cwd"] = dir.FullName, ["mcpServers"] = new JsonArray() }
                 };
-                var reply = await Login.AcpRequest(process, 2, session.ToJsonString(), ct);
+                var (answered, reply) = await Login.TryAcpRequest(process, 2, session.ToJsonString(), ct);
                 process.StandardInput.Close();
+                if (!answered) return default;
                 await process.WaitForExitAsync(ct);
-                return ReportedTier(reply?["result"] as JsonObject);
+                var result = reply?["result"] as JsonObject;
+                return (true, result != null, ReportedTier(result));
             }
             finally { await Login.StopCli(process); }
         }

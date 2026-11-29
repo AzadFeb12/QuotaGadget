@@ -329,7 +329,7 @@ internal sealed partial class MainWindow
         }
         else if (hit.Part == down.Part)
         {
-            if (hit.Part == Part.Refresh) RefreshAll();
+            if (hit.Part == Part.Refresh) RefreshAll(manual: true);
             if (hit.Part == Part.Collapse) ToggleCollapsed();
             if (hit.Part == Part.Cancel) loginCancellation?.Cancel();
             if (hit.Part == Part.Menu) { ClientToScreen(hwnd, ref p); OpenMenu(p); }

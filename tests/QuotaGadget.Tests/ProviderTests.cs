@@ -289,6 +289,73 @@ public class ProviderTests
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
+    [Fact]
+    public async Task AntigravityInvalidationAndTransientTierFailuresRetryWithoutWipingCachedTier()
+    {
+        Directory.CreateDirectory(Config.Home);
+        using var dir = new TempDirectory("QuotaGadget tier refresh ");
+        string script = dir.WriteScript("agy.cmd", """
+            @echo off
+            if "%~1"=="--version" (
+                echo 1.5.13
+                exit /b 0
+            )
+            if "%~1"=="acp" goto acp
+            echo {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"weekly","remaining_fraction":0.75}]}]}}}
+            exit /b 0
+            :acp
+            >>"%~dp0sessions.txt" echo session
+            if exist "%~dp0fail.txt" exit /b 1
+            set /p init=
+            echo {"id":1,"result":{"protocolVersion":1}}
+            set /p session=
+            type "%~dp0reply.json"
+            """);
+        void SetReply(string tierId) => File.WriteAllText(dir.PathFor("reply.json"),
+            """{"id":2,"result":{"_meta":{"antigravity":{"tier":{"id":"TIER_ID"}}}}}""".Replace("TIER_ID", tierId) + Environment.NewLine);
+
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var clock = new TestClock();
+        var provider = new AntigravityQuota(clock, findCli: () => script, fetchDesktop: _ => throw new NotSupportedException());
+        string sessions = dir.PathFor("sessions.txt");
+        string failMarker = dir.PathFor("fail.txt");
+
+        SetReply("g1-ultra-lite-tier");
+        Assert.Equal("Ultra Lite", (await provider.FetchAsync("account@example.test", timeout.Token)).Tier);
+        Assert.Single(File.ReadAllLines(sessions));
+
+        SetReply("g1-ultra-tier");
+        clock.Now = clock.Now.AddMinutes(5);
+        Assert.Equal("Ultra Lite", (await provider.FetchAsync("account@example.test", timeout.Token)).Tier);
+        Assert.Single(File.ReadAllLines(sessions));
+
+        provider.InvalidateTier();
+        Assert.Equal("Ultra", (await provider.FetchAsync("account@example.test", timeout.Token)).Tier);
+        Assert.Equal(2, File.ReadAllLines(sessions).Length);
+
+        File.WriteAllText(failMarker, "transient");
+        clock.Now = clock.Now.AddHours(6);
+        Assert.Equal("Ultra", (await provider.FetchAsync("account@example.test", timeout.Token)).Tier);
+        Assert.Equal(3, File.ReadAllLines(sessions).Length);
+
+        File.Delete(failMarker);
+        SetReply("g1-pro-tier");
+        clock.Now = clock.Now.AddMinutes(5);
+        Assert.Equal("Pro", (await provider.FetchAsync("account@example.test", timeout.Token)).Tier);
+        Assert.Equal(4, File.ReadAllLines(sessions).Length);
+
+        File.WriteAllText(failMarker, "transient");
+        clock.Now = clock.Now.AddMinutes(5);
+        Assert.Null((await provider.FetchAsync("switched@example.test", timeout.Token)).Tier);
+        Assert.Equal(5, File.ReadAllLines(sessions).Length);
+
+        File.Delete(failMarker);
+        SetReply("g1-ultra-tier");
+        clock.Now = clock.Now.AddMinutes(5);
+        Assert.Equal("Ultra", (await provider.FetchAsync("switched@example.test", timeout.Token)).Tier);
+        Assert.Equal(6, File.ReadAllLines(sessions).Length);
+    }
+
     [Theory]
     [InlineData("""{"_meta":{"antigravity":{"tier":{"name":"Google AI Pro"}}}}""", "Pro")]
     [InlineData("""{"_meta":{"antigravity":{"tier":{"name":"Free"}}}}""", "Free")]

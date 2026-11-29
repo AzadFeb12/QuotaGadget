@@ -48,7 +48,7 @@ internal sealed partial class MainWindow
             ]));
         }
         return [
-            new("Refresh now", RefreshAll, !refreshing, Glyph: "\uE72C"),
+            new("Refresh now", () => RefreshAll(manual: true), !refreshing, Glyph: "\uE72C"),
             new("Add account", Enabled: loginCancellation == null, Children: add, Glyph: "\uE710", Separator: true),
             new("Import existing login", Enabled: loginCancellation == null, Children: import, Glyph: "\uE8B5"),
             new("Remove account", Enabled: remove.Count > 0, Children: remove, Glyph: "\uE738"),
