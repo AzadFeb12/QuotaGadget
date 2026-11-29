@@ -9,12 +9,14 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
 {
     private const string ClassName = "QuotaGadget.Popup";
     private const int Padding = 8, Row = 32, Divider = 9;
+    internal const nuint HoverTimer = 1;
+    internal const uint SubmenuGraceMs = 180;
     internal const int TrayRowHeight = 40, TrayWidth = 264, WideTrayWidth = 400;
     [ThreadStatic] private static Dictionary<nint, PopupWindow>? windows;
     private nint hwnd;
     private PopupWindow? child;
     private int dpi, width, height, contentHeight, scroll;
-    private int hot = -1;
+    private int hot = -1, pendingHot = -1;
     private MenuItem? pressed;
     private int[] rowTops = [];
     private Point anchor;
@@ -53,13 +55,21 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
         InvalidateRect(hwnd, 0, 0);
     }
 
-    internal void SetCommandEnabled(string label, bool enabled)
+    internal void SetCommandEnabled(string label, bool enabled) => SetCommandEnabled(items, label, enabled);
+
+    private void SetCommandEnabled(List<MenuItem>? list, string label, bool enabled)
     {
-        if (items == null) return;
-        int index = items.FindIndex(item => item.Label == label);
-        if (index < 0 || items[index].Enabled == enabled) return;
-        items[index] = items[index] with { Enabled = enabled };
-        InvalidateRect(hwnd, 0, 0);
+        if (list == null) return;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Label == label && list[i].Enabled != enabled)
+            {
+                list[i] = list[i] with { Enabled = enabled };
+                if (hwnd != 0) InvalidateRect(hwnd, 0, 0);
+                if (child?.hwnd is not (null or 0)) InvalidateRect(child.hwnd, 0, 0);
+            }
+            SetCommandEnabled(list[i].Children, label, enabled);
+        }
     }
 
     // Popup placement and hit testing apply the DPI ratio before rounding the coordinate.
@@ -131,8 +141,21 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
         return -1;
     }
 
+    private void CancelHover()
+    {
+        pendingHot = -1;
+        if (hwnd != 0) KillTimer(hwnd, HoverTimer);
+    }
+
+    private void CancelAncestorHovers()
+    {
+        parent?.CancelHover();
+        parent?.CancelAncestorHovers();
+    }
+
     private void Choose(int index)
     {
+        CancelHover();
         if (hot == index) return;
         child?.Close();
         hot = index;
@@ -165,11 +188,18 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
         if (hot < 0 || !items![hot].Enabled) return;
         var item = items[hot];
         if (item.Children != null) OpenChild(true);
+        else if (item.Check is { } check)
+        {
+            item.Invoke();
+            items[hot] = item with { Checked = check() };
+            if (hwnd != 0) InvalidateRect(hwnd, 0, 0);
+        }
         else { Root.Close(); item.Invoke(); }
     }
 
     private void Key(int key)
     {
+        CancelHover();
         if (child != null) { child.Key(key); return; }
         switch (key)
         {
@@ -202,9 +232,11 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
         var panel = Root.At(client);
         if (panel == null)
         {
+            Root.CancelHover();
             if (msg is 0x201 or 0x204) Root.Close();
             return;
         }
+        panel.CancelAncestorHovers();
         ScreenToClient(panel.hwnd, ref client);
         panel.Pointer(msg, panel.ItemAt(panel.Logical(client.Y)));
     }
@@ -213,9 +245,20 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
     {
         var item = index < 0 ? null : items![index];
         if (msg == 0x201) Root.pressed = item;
-        if (index < 0) return;
+        if (index < 0) { CancelHover(); return; }
+        if (msg == 0x200 && child != null)
+        {
+            if (index == hot) CancelHover();
+            else if (pendingHot != index)
+            {
+                pendingHot = index;
+                SetTimer(hwnd, HoverTimer, SubmenuGraceMs, 0);
+            }
+            return;
+        }
         Choose(index);
-        if (msg == 0x202 && ReferenceEquals(Root.pressed, item))
+        if (msg == 0x201) OpenChild(false);
+        else if (msg == 0x202 && ReferenceEquals(Root.pressed, item))
         {
             Root.pressed = null;
             Invoke();
@@ -226,6 +269,7 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
     internal void Close()
     {
         if (hwnd == 0) return;
+        CancelHover();
         child?.Close();
         nint window = hwnd;
         windows!.Remove(window);
@@ -248,17 +292,27 @@ internal sealed class PopupWindow(nint owner, Painter painter, Action closed, Li
                 Draw(dc);
                 EndPaint(hwnd, ps);
                 return 0;
-            case 0x2e0: child?.Close(); Place(); InvalidateRect(hwnd, 0, 0); return 0;
+            case 0x2e0: CancelHover(); child?.Close(); Place(); InvalidateRect(hwnd, 0, 0); return 0;
             case 0x318: Draw((nint)wp); return 0;
             case 0x14: return 1;
             case 0x21 when !IsMenu || parent != null: return 3; // MA_NOACTIVATE
             case 0x84 when IsTip: return -1; // transparent to hit testing
+            case 0x113 when wp == HoverTimer && IsMenu:
+                int next = pendingHot;
+                CancelHover();
+                if (next >= 0 && next < items!.Count)
+                {
+                    Choose(next);
+                    OpenChild(false);
+                }
+                return 0;
             case 0x100 when IsMenu: Root.Key((int)wp); return 0;
             case 0x200 or 0x201 or 0x202 or 0x204 when IsMenu:
                 Mouse(msg, new((short)lp, (short)(lp >> 16)));
                 return 0;
             case 0x20a:
                 var panel = Root.At(new((short)lp, (short)(lp >> 16))) ?? this;
+                panel.CancelHover();
                 panel.child?.Close();
                 int step = panel.IsTray ? TrayRowHeight : Row;
                 panel.scroll = Math.Clamp(panel.scroll - (short)(wp >> 16) * step / 120, 0, Math.Max(0, panel.contentHeight - panel.height));

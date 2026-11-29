@@ -130,12 +130,15 @@ internal sealed partial class MainWindow
     private void Remove(Account a)
     {
         int index = config.Accounts.IndexOf(a);
+        if (index < 0) return;
         config.Accounts.RemoveAt(index);
         if (Save())
         {
             if (cache.Remove(a)) SaveCache();
             errors.Remove(a);
             identities.Remove(a);
+            selected = Math.Min(selected, config.Accounts.Count - 1);
+            if (selected < 0) keyboardSelection = false;
         }
         else config.Accounts.Insert(index, a);
         Render();

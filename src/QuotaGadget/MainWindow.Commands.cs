@@ -4,7 +4,8 @@ using static QuotaGadget.Native;
 namespace QuotaGadget;
 
 internal sealed record MenuItem(string Label, Action? Command = null, bool Enabled = true, bool Checked = false,
-    List<MenuItem>? Children = null, string Glyph = "", Provider? Icon = null, bool Separator = false)
+    List<MenuItem>? Children = null, string Glyph = "", Provider? Icon = null, bool Separator = false,
+    Func<bool>? Check = null)
 {
     internal void Invoke() { if (Enabled) Command?.Invoke(); }
 }
@@ -24,49 +25,69 @@ internal sealed partial class MainWindow
     private string? cliStatus;
     internal DateTimeOffset NextCliCheckUtc { get; private set; }
 
-    internal List<MenuItem> Menu(int index, bool tray = false)
+    internal List<MenuItem> CardMenu(Account account) =>
+        [new("Remove", () => Remove(account), Glyph: "\uE738")];
+
+    internal List<MenuItem> Menu(bool tray = false, Func<Provider, string>? defaultDir = null,
+        Func<string, string?>? readEnvironment = null, Func<bool>? agyLogin = null)
     {
-        List<MenuItem> add = [], import = [], remove = [], move = [];
-        foreach (var provider in Enum.GetValues<Provider>())
+        defaultDir ??= Config.DefaultDir;
+        readEnvironment ??= Environment.GetEnvironmentVariable;
+        bool canAdd = loginCancellation == null;
+        var agy = new Account(Provider.Antigravity, "");
+        bool agyAvailable = canAdd && config.Accounts.All(a => a.Provider != Provider.Antigravity);
+        List<MenuItem> add = [
+            new("Codex", () => loginTask = StartLogin(Provider.Codex), canAdd, Icon: Provider.Codex),
+            new("Claude", () => loginTask = StartLogin(Provider.Claude), canAdd, Icon: Provider.Claude),
+            new("Antigravity", () =>
+            {
+                if (Config.CanImport(agy, readEnvironment, agyLogin)) Add(agy);
+                else loginTask = StartLogin(Provider.Antigravity);
+            }, agyAvailable, Icon: Provider.Antigravity)
+        ];
+        foreach (var provider in new[] { Provider.Codex, Provider.Claude })
         {
-            bool agy = provider == Provider.Antigravity;
-            bool available = loginCancellation == null && (!agy || config.Accounts.All(a => a.Provider != provider));
-            add.Add(new(provider.ToString(), () => loginTask = StartLogin(provider), available, Icon: provider));
-            var account = new Account(provider, agy ? "" : Config.DefaultDir(provider));
-            import.Add(new(provider.ToString(), () => Add(account), available && config.Accounts.All(a =>
-                !string.Equals(a.ProfileDir, account.ProfileDir, StringComparison.OrdinalIgnoreCase)) &&
-                Config.CanImport(account, Environment.GetEnvironmentVariable), Icon: provider));
+            var account = new Account(provider, defaultDir(provider));
+            if (config.Accounts.All(a => !string.Equals(a.ProfileDir, account.ProfileDir, StringComparison.OrdinalIgnoreCase)) &&
+                Config.CanImport(account, readEnvironment))
+                add.Add(new($"Import {provider} login", () => Add(account), canAdd, Icon: provider, Separator: add.Count == 3));
         }
-        foreach (var account in config.Accounts)
-        {
-            string label = Header(account);
-            remove.Add(new(label, () => Remove(account), Icon: account.Provider));
-            int position = move.Count;
-            move.Add(new(label, Icon: account.Provider, Checked: position == index, Children: [
-                new("Move up", () => MoveAccount(account, config.Accounts.IndexOf(account) - 1), position > 0, Glyph: "\uE74A"),
-                new("Move down", () => MoveAccount(account, config.Accounts.IndexOf(account) + 1), position + 1 < config.Accounts.Count, Glyph: "\uE74B")
-            ]));
-        }
+
+        static MenuItem Toggle(string label, Action command, Func<bool> state, string glyph, bool enabled = true) =>
+            new(label, command, enabled, state(), Glyph: glyph, Check: state);
+
+        List<MenuItem> settings = [
+            Toggle("Always on top", ToggleTop, () => config.AlwaysOnTop, "\uE718"),
+            Toggle("Start with Windows", ToggleStartup, () => config.StartWithWindows, "\uE7E8", startupKey != null),
+            Toggle("Auto-update CLIs", ToggleAutoUpdate, () => config.AutoUpdateClis, "\uE895"),
+            new(UpdateClisLabel, () => StartCliUpdate(manual: true), updateClis != null && updateTask.IsCompleted,
+                Glyph: "\uE896", Separator: true)
+        ];
+
+        var addRow = new MenuItem("Add account", Enabled: canAdd, Children: add, Glyph: "\uE710", Separator: tray);
+        var settingsRow = new MenuItem("Settings", Children: settings, Glyph: "\uE713");
+        if (tray)
+            return [
+                new(config.Hidden ? "Show gadget" : "Hide gadget", () => SetHidden(!config.Hidden),
+                    trayAdded || config.Hidden, Glyph: config.Hidden ? "\uE890" : "\uED1A"),
+                new("Refresh now", () => RefreshAll(manual: true), !refreshing, Glyph: "\uE72C"),
+                addRow,
+                settingsRow,
+                new("Exit", Close, Glyph: "\uE8BB", Separator: true)
+            ];
         return [
-            new("Refresh now", () => RefreshAll(manual: true), !refreshing, Glyph: "\uE72C"),
-            new("Add account", Enabled: loginCancellation == null, Children: add, Glyph: "\uE710", Separator: true),
-            new("Import existing login", Enabled: loginCancellation == null, Children: import, Glyph: "\uE8B5"),
-            new("Remove account", Enabled: remove.Count > 0, Children: remove, Glyph: "\uE738"),
-            new("Move account", Enabled: move.Count > 1, Children: move, Glyph: "\uE8CB"),
-            new("Always on top", ToggleTop, Checked: config.AlwaysOnTop, Glyph: "\uE718", Separator: true),
-            new("Start with Windows", ToggleStartup, startupKey != null, Checked: config.StartWithWindows, Glyph: "\uE7E8"),
-            new("Auto-update CLIs", ToggleAutoUpdate, Checked: config.AutoUpdateClis, Glyph: "\uE895"),
-            new(UpdateClisLabel, () => StartCliUpdate(manual: true), updateClis != null && updateTask.IsCompleted, Glyph: "\uE896"),
-            new(tray ? (config.Hidden ? "Show gadget" : "Hide gadget") : "Hide", () => SetHidden(!config.Hidden),
-                trayAdded || config.Hidden, Glyph: config.Hidden ? "\uE890" : "\uED1A", Separator: true),
+            addRow,
+            settingsRow,
+            new("Hide", () => SetHidden(true), trayAdded || config.Hidden,
+                Glyph: config.Hidden ? "\uE890" : "\uED1A", Separator: true),
             new("Exit", Close, Glyph: "\uE8BB")
         ];
     }
 
-    private void OpenMenu(Point screen, bool tray = false, bool above = false)
+    private void OpenMenu(Point screen, List<MenuItem> items, bool above = false)
     {
         floating?.Close();
-        floating = new PopupWindow(hwnd, painter, () => floating = null, items: Menu(tray ? -1 : selected, tray));
+        floating = new PopupWindow(hwnd, painter, () => floating = null, items: items);
         floating.Show(screen, above);
     }
 
@@ -232,7 +253,7 @@ internal sealed partial class MainWindow
                 break;
             case 0x7b: // WM_CONTEXTMENU has no guaranteed coordinates in v4
                 var (menuAnchor, menuAbove) = TrayAnchor(reported);
-                OpenMenu(menuAnchor, tray: true, above: menuAbove);
+                OpenMenu(menuAnchor, Menu(tray: true), above: menuAbove);
                 break;
             case 0x406: // NIN_POPUPOPEN
                 if (floating?.IsMenu == true) break;

@@ -130,21 +130,34 @@ public partial class WindowTests
             }
             void Key(int key) => SendMessageW(menu, 0x100, (nuint)key, 0);
             Open();
-            Key(40); Key(40); Key(39);
+            Key(40); Key(39);
             nint sub = GetWindow(menu, 6);
             Assert.NotEqual(menu, sub);
             Assert.NotEqual(0, IsWindowVisible(sub));
             Key(37);
             Assert.Equal(0, IsWindowVisible(sub));
-            Key(40); Key(40); // Import, then Always on top (Remove and Move disabled)
+            Key(40); Key(39); // Settings -> Always on top
+            sub = GetWindow(menu, 6);
+            Assert.NotEqual(menu, sub);
             Key(13);
             Assert.False(Config.Load(path).AlwaysOnTop);
+            Assert.NotEqual(0, IsWindowVisible(menu));
+            Assert.NotEqual(0, IsWindowVisible(sub));
+            Key(40); // skips disabled Start with Windows -> Auto-update CLIs
+            Key(13);
+            Assert.False(Config.Load(path).AutoUpdateClis);
+            Assert.NotEqual(0, IsWindowVisible(sub));
+            Key(27);
+            Assert.Equal(0, IsWindowVisible(sub));
+            Assert.NotEqual(0, IsWindowVisible(menu));
+            Key(27);
             Assert.Equal(0, IsWindowVisible(menu));
 
             Open();
             Key(38); Key(38); Key(13); // Up wraps to Exit, then Hide
             Assert.True(Config.Load(path).Hidden);
-            window.Menu(-1, tray: true).Single(item => item.Label == "Show gadget").Invoke();
+            Assert.Equal(0, IsWindowVisible(menu));
+            window.Menu(tray: true).Single(item => item.Label == "Show gadget").Invoke();
             Open();
             SendMessageW(menu, 0x201, 1, -1); // click outside the root
             Assert.Equal(0, IsWindowVisible(menu));
@@ -154,6 +167,100 @@ public partial class WindowTests
             Open();
             Key(27);
             Assert.Equal(0, IsWindowVisible(menu));
+        }
+        finally { CloseWindow(window); }
+    });
+
+    [Fact]
+    public void SubmenuHoverGraceProtectsDiagonalMovesAndSettingsTogglesStayOpen() => OnDispatcher(() =>
+    {
+        using var dir = new TempDirectory("QuotaGadget hover grace ");
+        var path = dir.PathFor("accounts.json");
+        var window = new MainWindow(configPath: path, updateClis: _ =>
+            Task.FromResult(new CliUpdateResult(false, false, "CLIs up to date")));
+        window.Show();
+        try
+        {
+            SendMessageW(window.Handle, 0x7b, 0, -1);
+            nint menu = GetWindow(window.Handle, 6);
+            Assert.NotEqual(window.Handle, menu);
+
+            void SendPointer(nint target, uint msg, int dipX, int dipY)
+            {
+                double scale = GetDpiForWindow(target) / 96d;
+                var pt = new Point((int)Math.Round(dipX * scale), (int)Math.Round(dipY * scale));
+                ClientToScreen(target, ref pt);
+                ScreenToClient(menu, ref pt);
+                SendMessageW(menu, msg, msg == 0x201 ? (nuint)1 : 0, (ushort)pt.X | (pt.Y << 16));
+            }
+
+            // Hover Add account (row 0) -> opens Add account submenu immediately.
+            SendPointer(menu, 0x200, 40, 24);
+            nint addSub = GetWindow(menu, 6);
+            Assert.NotEqual(menu, addSub);
+            Assert.NotEqual(0, IsWindowVisible(addSub));
+
+            // Diagonal move across Settings (row 1) -> Add account submenu stays open during grace window.
+            SendPointer(menu, 0x200, 40, 56);
+            Assert.Equal(addSub, GetWindow(menu, 6));
+            Assert.NotEqual(0, IsWindowVisible(addSub));
+
+            // Entering Add account submenu cancels the grace timer so it never snaps shut.
+            SendPointer(addSub, 0x200, 40, 24);
+            SendMessageW(menu, 0x113, PopupWindow.HoverTimer, 0);
+            Assert.Equal(addSub, GetWindow(menu, 6));
+            Assert.NotEqual(0, IsWindowVisible(addSub));
+
+            // Resting on Settings (row 1) past the grace delay switches cleanly to Settings submenu.
+            SendPointer(menu, 0x200, 40, 56);
+            Assert.NotEqual(0, IsWindowVisible(addSub));
+            PumpUntil(() => GetWindow(menu, 6) != addSub);
+            Assert.Equal(0, IsWindowVisible(addSub));
+            nint settingsSub = GetWindow(menu, 6);
+            Assert.NotEqual(menu, settingsSub);
+            Assert.NotEqual(0, IsWindowVisible(settingsSub));
+
+            // Clicking checkbox toggles in Settings updates checked pixels in place without closing the menu.
+            GetClientRect(settingsSub, out var subBounds);
+            int subWidth = (int)Math.Round(subBounds.Width * 96d / GetDpiForWindow(settingsSub));
+            uint[] CheckPixels() => ReadPixels(settingsSub, subWidth - 30, 8, 16, 32);
+            SendPointer(settingsSub, 0x200, 40, 24);
+            var checkedPixels = CheckPixels();
+
+            SendPointer(settingsSub, 0x201, 40, 24);
+            SendPointer(settingsSub, 0x202, 40, 24);
+            Assert.False(Config.Load(path).AlwaysOnTop);
+            Assert.NotEqual(0, IsWindowVisible(menu));
+            Assert.NotEqual(0, IsWindowVisible(settingsSub));
+            Assert.False(checkedPixels.SequenceEqual(CheckPixels()));
+
+            SendPointer(settingsSub, 0x201, 40, 24);
+            SendPointer(settingsSub, 0x202, 40, 24);
+            Assert.True(Config.Load(path).AlwaysOnTop);
+            Assert.Equal(checkedPixels, CheckPixels());
+
+            // Clicking an action item inside Settings (Update CLIs now, row 3) closes the entire menu cascade.
+            SendPointer(settingsSub, 0x201, 40, 129);
+            SendPointer(settingsSub, 0x202, 40, 129);
+            Assert.Equal(0, IsWindowVisible(settingsSub));
+            Assert.Equal(0, IsWindowVisible(menu));
+            Assert.Equal("CLIs up to date", window.Layout.CliStatus);
+
+            // Clicking another parent row while a submenu is open switches or invokes immediately without delay.
+            SendMessageW(window.Handle, 0x7b, 0, -1);
+            menu = GetWindow(window.Handle, 6);
+            SendPointer(menu, 0x200, 40, 24);
+            addSub = GetWindow(menu, 6);
+            Assert.NotEqual(menu, addSub);
+            SendPointer(menu, 0x201, 40, 56);
+            SendPointer(menu, 0x202, 40, 56);
+            settingsSub = GetWindow(menu, 6);
+            Assert.NotEqual(addSub, settingsSub);
+            Assert.NotEqual(menu, settingsSub);
+            SendPointer(menu, 0x201, 40, 129);
+            SendPointer(menu, 0x202, 40, 129);
+            Assert.Equal(0, IsWindowVisible(menu));
+            PumpUntil(() => window.Handle == 0);
         }
         finally { CloseWindow(window); }
     });
@@ -194,9 +301,9 @@ public partial class WindowTests
             }
             Notify(0x407);
             Assert.Equal(0, IsWindowVisible(flyout));
-            var hide = window.Menu(-1).Single(item => item.Label == "Hide");
+            var hide = window.Menu().Single(item => item.Label == "Hide");
             Assert.Equal("\uED1A", hide.Glyph);
-            Assert.Equal("\uED1A", window.Menu(-1, tray: true).Single(item => item.Label == "Hide gadget").Glyph);
+            Assert.Equal("\uED1A", window.Menu(tray: true).Single(item => item.Label == "Hide gadget").Glyph);
             hide.Invoke();
             Assert.Equal(0, IsWindowVisible(hwnd));
             Notify(0x406);

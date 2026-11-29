@@ -8,14 +8,14 @@ See how much quota you have left across Codex, Claude Code, and Antigravity acco
 
 1. Download `QuotaGadget.exe` from the latest GitHub release. Keep it in a folder where you want it to stay, especially if you enable **Start with Windows**.
 2. Double-click the executable on 64-bit Windows. The single Native AOT executable includes the runtime and typically uses about 5–6 MB of private working set in Task Manager.
-3. On first launch, QuotaGadget automatically detects and loads existing default Codex, Claude, and Antigravity sign-ins in read-only mode. **Add account** and **Import existing login** are available in the **•••** menu. Use the chevron to collapse the gadget into one row.
+3. On first launch, QuotaGadget automatically detects and loads existing default Codex, Claude, and Antigravity sign-ins in read-only mode. **Add account** and **Settings** are available in the **•••** menu. Use the chevron to collapse the gadget into one row.
 
 ## Reading the gadget
 
 - **Account cards** show five-hour and weekly limits where available. Green means at least 50% remains, amber means at least 20% but less than 50%, and red means less than 20%. Hover over a bar for its local reset time. A Codex account with saved limit resets shows a count beside its plan. Hover over the count for expiry dates.
 - **Compact mode and the tray flyout** show the weekly remaining quota for each Codex or Claude account and for the Antigravity Gemini (**G**) and Claude/GPT (**C**) pools. They show the five-hour quota when the provider reports no weekly window. Use the mouse wheel or **Tab** to reach accounts beyond the edge of the compact row.
-- **Desktop and tray** share the same dark Fluent-style menus. Drag the title to move the gadget or drag account headers to reorder them. **Hide** leaves the gadget in the notification area. Hover over the tray icon for quotas and upcoming resets, click to show or hide the gadget, or right-click for commands.
-- **CLI updates** run one provider at a time and skip CLIs detected in use. Codex Desktop and Claude Desktop update their bundled CLIs themselves. Automatic checks are enabled by default, run every 12 hours, and retry in an hour if all eligible CLIs are busy. Clear **Auto-update CLIs** to opt out or choose **Update CLIs now** for a manual check.
+- **Desktop and tray** use dark Fluent-style menus. Drag the title to move the gadget, drag account headers to reorder them, or right-click an account to remove it. **Hide** leaves the gadget in the notification area. Hover over the tray icon for quotas and upcoming resets, click to show or hide the gadget, or right-click for commands.
+- **CLI updates** run one provider at a time and skip CLIs detected in use. Codex Desktop and Claude Desktop update their bundled CLIs themselves. Automatic checks are enabled by default, run every 12 hours, and retry in an hour if all eligible CLIs are busy. In **Settings**, clear **Auto-update CLIs** to opt out or choose **Update CLIs now** for a manual check.
 
 ![Dark gadget menu with CLI update commands beside the tray flyout with account quotas and next resets](docs/menus.png)
 
@@ -29,7 +29,7 @@ The gadget can display your default desktop account without a separately install
 
 To add another account, install the provider’s CLI or use a detected bundled CLI. Choose **Add account**, select a provider, and complete sign-in in your browser. Repeat for each Codex or Claude account. Codex uses an isolated `CODEX_HOME` and Claude uses an isolated `CLAUDE_CONFIG_DIR`, so each keeps its own login. Antigravity has one row for the current account.
 
-To display an existing account, choose **Import existing login**. The gadget reads imported profiles without changing them. If an imported login expires, sign in again with its CLI or desktop app and click **Refresh now**. **Remove account** stops polling the account and removes its cached quota. Its profile stays on disk.
+When an unimported default Codex or Claude login is present on disk, **Add account** also offers **Import Codex login** or **Import Claude login** (and **Antigravity** imports an existing local sign-in automatically). The gadget reads imported profiles without changing them. If an imported login expires, sign in again with its CLI or desktop app and click **Refresh now**. Right-clicking an account and choosing **Remove** stops polling the account and removes its cached quota; its profile stays on disk.
 
 ## Local files
 

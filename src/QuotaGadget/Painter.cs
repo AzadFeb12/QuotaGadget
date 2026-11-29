@@ -7,6 +7,7 @@ internal sealed class Painter : IDisposable
 {
     private const int Background = 0x202020, TextColor = 0xf2f2f2, Muted = 0xa0a0a0;
     private const int Border = 0x3d3d3d;
+    internal const int DragCardFill = 0x2a2a2a, DropLineColor = 0x60cdff;
     private const int MenuLabelLeft = 38, SubmenuCheckInset = 42, TrayLineHeight = 18;
     private readonly Dictionary<(int Size, int Weight, bool Symbol), nint> fonts = [];
     private readonly Dictionary<Provider, nint> icons = [];
@@ -27,7 +28,7 @@ internal sealed class Painter : IDisposable
     private static int Dim(int channel) => (channel * 65 + 32 * 35) / 100;
 
     internal unsafe void Draw(nint window, nint target, Rect area, int newDpi, Layout layout, int scroll,
-        string updated, Hit hover, Part pressed, double angle)
+        string updated, Hit hover, Part pressed, double angle, int dragCard = -1, int dropSlot = -1)
     {
         if (area.Width <= 0 || area.Height <= 0) return;
         SetDpi(newDpi);
@@ -65,7 +66,7 @@ internal sealed class Painter : IDisposable
                 }
                 RestoreDC(dc, saved);
             }
-            else DrawExpanded(layout, scroll, updated, hover);
+            else DrawExpanded(layout, scroll, updated, hover, dragCard, dropSlot);
             if (layout.CliStatus != null)
                 Label(layout.CliStatus, Margin, layout.Height - 24, layout.WindowWidth - 2 * Margin, 18, 11);
             GdiFlush();
@@ -135,7 +136,7 @@ internal sealed class Painter : IDisposable
         Label(prefix + (bar?.Percent ?? "—"), x, y, width, height, size, 600,
             bar == null ? Muted : BarColor(bar.RemainingPercent), ellipsis: false);
 
-    private void DrawExpanded(Layout layout, int scroll, string updated, Hit hover)
+    private void DrawExpanded(Layout layout, int scroll, string updated, Hit hover, int dragCard, int dropSlot)
     {
         Label("Quota", Margin, 6, 54, 28, 16, 600, ellipsis: false);
         Label(updated, 64, 6, 60, 28, 11, color: Muted, ellipsis: false);
@@ -147,8 +148,15 @@ internal sealed class Painter : IDisposable
         for (int i = 0; i < layout.Cards.Count; i++)
         {
             var c = layout.Cards[i];
-            if (y + c.Height > HeaderBottom && y < layout.BodyBottom) DrawCard(c, y, hover.Card == i);
+            if (y + c.Height > HeaderBottom && y < layout.BodyBottom)
+                DrawCard(c, y, dragCard < 0 && hover.Card == i, i == dragCard);
             y += c.Height;
+        }
+        if (dropSlot >= 0 && dropSlot <= layout.Cards.Count)
+        {
+            int slotY = HeaderBottom - scroll + layout.Cards.Take(dropSlot).Sum(c => c.Height);
+            if (slotY >= HeaderBottom && slotY <= layout.BodyBottom)
+                Fill(Margin, Math.Clamp(slotY - 1, HeaderBottom, layout.BodyBottom - 2), Right - Margin, 2, DropLineColor);
         }
         RestoreDC(dc, saved);
         if (layout.Status != null)
@@ -163,12 +171,14 @@ internal sealed class Painter : IDisposable
         }
     }
 
-    private void DrawCard(Card card, int y, bool hot)
+    private void DrawCard(Card card, int y, bool hot, bool dragging = false)
     {
-        if (hot) Fill(Margin, y, Right - Margin, card.Height, 0x333333);
+        if (dragging) Fill(Margin, y, Right - Margin, card.Height, DragCardFill, 4);
+        else if (hot) Fill(Margin, y, Right - Margin, card.Height, 0x333333);
         Fill(Margin, y, Right - Margin, 1, 0x2f2f2f);
         var icon = Icon(card.Account.Provider);
         DrawIconEx(dc, Px(Margin), Px(y + 4), icon, Px(16), Px(16), 0, 0, 3);
+        dim = dragging;
         int labelRight = Right;
         if (card.Resets is { } resets)
         {
@@ -187,7 +197,7 @@ internal sealed class Painter : IDisposable
         Label(card.Label, 32, y + 4, card.LabelRight - 32, 16, 11, 600);
         if (card.Error != null) Label(card.ErrorTip!, Margin, y + Card.HeaderHeight, Right - Margin, 16, 11, color: 0xedc698);
         y += card.RowsOffset;
-        dim = card.Stale;
+        dim = dragging || card.Stale;
         foreach (var row in card.Rows)
         {
             bool low = row.FiveHour?.RemainingPercent < 20 || row.Week?.RemainingPercent < 20;

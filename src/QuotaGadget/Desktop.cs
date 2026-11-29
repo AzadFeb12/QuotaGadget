@@ -211,9 +211,9 @@ internal sealed partial class MainWindow
                 start = point;
                 ClientToScreen(hwnd, ref start);
                 GetWindowRect(hwnd, out original);
+                SetCapture(hwnd);
                 captured = true;
                 dragged = false;
-                SetCapture(hwnd);
                 InvalidateRect(hwnd, 0, 0);
                 return 0;
             case 0x202: MouseUp(point); return 0;
@@ -223,6 +223,7 @@ internal sealed partial class MainWindow
                 return 0;
             case 0x215:
                 captured = false;
+                dragged = false;
                 pressed = default;
                 if (cliStatus == null && compactStatusOrigin.HasValue) Render();
                 else InvalidateRect(hwnd, 0, 0);
@@ -237,14 +238,53 @@ internal sealed partial class MainWindow
                 InvalidateRect(hwnd, 0, 0);
                 return 0;
             case 0x7b: // WM_CONTEXTMENU, screen coordinates or keyboard
-                if (lp == -1) { point = new(0, Px(Layout.HeaderBottom)); ClientToScreen(hwnd, ref point); }
-                else
+                if (lp == -1)
                 {
-                    var client = point;
-                    ScreenToClient(hwnd, ref client);
-                    if (HitAt(client).Card is >= 0 and var i) selected = i;
+                    if (keyboardSelection && (uint)selected < (uint)config.Accounts.Count)
+                    {
+                        if (layout.Collapsed)
+                        {
+                            int x = Math.Clamp(Layout.Margin + layout.SummaryCell(selected).Left - scroll,
+                                Layout.Margin, Layout.Margin + layout.SummaryViewport);
+                            point = new(Px(x), Px(layout.Height));
+                        }
+                        else
+                        {
+                            int cardTop = Layout.HeaderBottom + layout.Cards.Take(selected).Sum(c => c.Height) - scroll;
+                            point = new(Px(Layout.Margin), Px(Math.Clamp(cardTop + Card.HeaderHeight, Layout.HeaderBottom, layout.BodyBottom)));
+                        }
+                        ClientToScreen(hwnd, ref point);
+                        OpenMenu(point, CardMenu(config.Accounts[selected]));
+                        return 0;
+                    }
+                    point = new(0, Px(layout.Collapsed ? layout.Height : Layout.HeaderBottom));
+                    ClientToScreen(hwnd, ref point);
+                    OpenMenu(point, Menu());
+                    return 0;
                 }
-                OpenMenu(point);
+                var client = point;
+                ScreenToClient(hwnd, ref client);
+                if (HitAt(client).Card is >= 0 and var cardIndex && cardIndex < config.Accounts.Count)
+                {
+                    selected = cardIndex;
+                    OpenMenu(point, CardMenu(config.Accounts[cardIndex]));
+                }
+                else OpenMenu(point, Menu());
+                return 0;
+            case 0x100 when wp == 27:
+                if (captured)
+                {
+                    captured = false;
+                    dragged = false;
+                    pressed = default;
+                    ReleaseCapture();
+                    InvalidateRect(hwnd, 0, 0);
+                }
+                else if (keyboardSelection)
+                {
+                    keyboardSelection = false;
+                    InvalidateRect(hwnd, 0, 0);
+                }
                 return 0;
             case 0x100 when wp == 9 && config.Accounts.Count > 0:
                 selected = (selected + 1) % config.Accounts.Count;
@@ -280,8 +320,12 @@ internal sealed partial class MainWindow
     {
         GetClientRect(hwnd, out var area);
         double angle = refreshing ? (Environment.TickCount64 % 900) * Math.Tau / 900 : 0;
+        bool draggingCard = captured && dragged && pressed.Part == Part.Header &&
+            !layout.Collapsed && layout.Cards.Count > 1 && (uint)pressed.Card < (uint)layout.Cards.Count;
+        int dragCard = draggingCard ? pressed.Card : -1;
+        int dropSlot = draggingCard ? layout.ReorderTarget(dragCard, Logical(hoverPoint.Y), scroll).DropSlot : -1;
         var highlight = keyboardSelection ? new Hit(Part.Header, selected) : hover;
-        painter.Draw(layer, dc, area, dpi, layout, scroll, updated, highlight, pressed.Part, angle);
+        painter.Draw(layer, dc, area, dpi, layout, scroll, updated, highlight, pressed.Part, angle, dragCard, dropSlot);
     }
     private Hit HitAt(Point p) => layout.HitTest(Logical(p.X), Logical(p.Y), scroll);
 
@@ -299,9 +343,13 @@ internal sealed partial class MainWindow
         var track = new MouseTrack { Size = Marshal.SizeOf<MouseTrack>(), Flags = 3, Window = hwnd, HoverTime = 350 };
         TrackMouseEvent(ref track);
         if (!captured) return;
-        ClientToScreen(hwnd, ref p);
-        int dx = p.X - start.X, dy = p.Y - start.Y;
+        var screen = p;
+        ClientToScreen(hwnd, ref screen);
+        int dx = screen.X - start.X, dy = screen.Y - start.Y;
+        bool wasDragged = dragged;
         dragged |= Math.Abs(dx) >= Px(4) || Math.Abs(dy) >= Px(4);
+        if (pressed.Part == Part.Header && (dragged != wasDragged || dragged))
+            InvalidateRect(hwnd, 0, 0);
         if (dragged && pressed.Part is Part.Surface or Part.Row
             && SetWindowPos(hwnd, 0, original.Left + dx, original.Top + dy, 0, 0, 0x15) != 0)
             compactStatusOrigin = null;
@@ -310,13 +358,15 @@ internal sealed partial class MainWindow
     private void MouseUp(Point p)
     {
         if (!captured) return;
+        hoverPoint = p;
         var down = pressed;
+        bool wasDragged = dragged;
         var hit = HitAt(p);
         ReleaseCapture();
-        if (dragged)
+        if (wasDragged)
         {
-            if (down.Part == Part.Header && hit.Card >= 0 && down.Card < config.Accounts.Count)
-                MoveAccount(config.Accounts[down.Card], hit.Card);
+            if (down.Part == Part.Header && down.Card < config.Accounts.Count)
+                MoveAccount(config.Accounts[down.Card], layout.ReorderTarget(down.Card, Logical(p.Y), scroll).Destination);
             if (down.Part is Part.Surface or Part.Row)
             {
                 GetWindowRect(hwnd, out var r);
@@ -332,7 +382,7 @@ internal sealed partial class MainWindow
             if (hit.Part == Part.Refresh) RefreshAll(manual: true);
             if (hit.Part == Part.Collapse) ToggleCollapsed();
             if (hit.Part == Part.Cancel) loginCancellation?.Cancel();
-            if (hit.Part == Part.Menu) { ClientToScreen(hwnd, ref p); OpenMenu(p); }
+            if (hit.Part == Part.Menu) { ClientToScreen(hwnd, ref p); OpenMenu(p, Menu()); }
         }
     }
 

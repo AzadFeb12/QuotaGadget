@@ -97,6 +97,21 @@ internal sealed class Layout(List<Card> cards, string? status, bool waiting, int
     internal int MaxScroll => collapsed ? SummaryWidth - SummaryViewport :
         Math.Max(0, HeaderBottom + ContentHeight - BodyBottom);
 
+    internal (int Destination, int DropSlot) ReorderTarget(int source, int y, int scroll)
+    {
+        if (collapsed || cards.Count < 2 || (uint)source >= (uint)cards.Count) return (source, -1);
+        int offset = y - HeaderBottom + scroll;
+        int target = cards.Count - 1;
+        if (offset < 0) target = 0;
+        else
+            for (int i = 0; i < cards.Count; i++)
+            {
+                if (offset < cards[i].Height) { target = i; break; }
+                offset -= cards[i].Height;
+            }
+        return target == source ? (source, -1) : (target, target < source ? target : target + 1);
+    }
+
     internal Hit HitTest(int x, int y, int scroll)
     {
         if (x < 0 || x >= WindowWidth || y < 0 || y >= Height) return new(Part.Surface);

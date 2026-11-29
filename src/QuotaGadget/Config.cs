@@ -59,7 +59,7 @@ internal sealed class Config
         if (CanImport(claude, readEnvironment)) accounts.Add(claude);
         if (CanImport(antigravity, readEnvironment, () =>
             (antigravityEmail == null ? AccountIdentity.Read(antigravity).Email : antigravityEmail()) != null &&
-            (antigravityCliAvailable ?? HasAntigravityCli)())) accounts.Add(antigravity);
+            (antigravityCliAvailable ?? (() => HasAntigravityCli(readEnvironment)))())) accounts.Add(antigravity);
         return accounts;
     }
 
@@ -69,12 +69,13 @@ internal sealed class Config
             Provider.Codex => File.Exists(Path.Combine(account.ProfileDir, "auth.json")),
             Provider.Claude => File.Exists(Path.Combine(account.ProfileDir, ".credentials.json")) ||
                 ClaudeDesktop.HistoryFiles(readEnvironment).Any(),
-            _ => AntigravityDesktop.HubFiles(readEnvironment).Any() || (agyLogin ?? HasAntigravityCli)()
+            _ => AntigravityDesktop.HubFiles(readEnvironment).Any() ||
+                (agyLogin ?? (() => AccountIdentity.Read(account).Email != null && HasAntigravityCli(readEnvironment)))()
         };
 
-    private static bool HasAntigravityCli()
+    private static bool HasAntigravityCli(Func<string, string?> readEnvironment)
     {
-        try { Login.FindCli(Provider.Antigravity); return true; }
+        try { Login.FindCli(Provider.Antigravity, readEnvironment); return true; }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 2) { return false; }
     }
 
@@ -106,7 +107,7 @@ internal sealed class Config
         if (owned && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
     }
 
-    internal static Config Load(string path)
+    internal static Config Load(string path, Func<Provider, string>? defaultDir = null)
     {
         if (!File.Exists(path)) return new Config();
         var config = JsonSerializer.Deserialize(File.ReadAllText(path), Json.Config);
@@ -120,7 +121,7 @@ internal sealed class Config
             {
                 if (a.ProfileDir.Length != 0) throw new InvalidDataException();
             }
-            else CheckProfile(a);
+            else CheckProfile(a, defaultDir);
         }
         return config;
     }

@@ -31,8 +31,9 @@ public partial class WindowTests
         try
         {
             void Timer() => SendMessageW(window.Handle, 0x113, 5, 0);
-            MenuItem Toggle() => window.Menu(-1).Single(m => m.Label == "Auto-update CLIs");
-            MenuItem Update() => window.Menu(-1).Single(m => m.Label == "Update CLIs now");
+            MenuItem Setting(string label) => window.Menu().Single(m => m.Label == "Settings").Children!.Single(m => m.Label == label);
+            MenuItem Toggle() => Setting("Auto-update CLIs");
+            MenuItem Update() => Setting("Update CLIs now");
             Assert.Equal("\uE895", Toggle().Glyph);
             Assert.Equal("\uE896", Update().Glyph);
             Assert.True(Toggle().Checked);
@@ -44,7 +45,12 @@ public partial class WindowTests
             SendMessageW(window.Handle, 0x7b, 0, -1);
             nint menu = GetWindow(window.Handle, 6);
             Assert.NotEqual(window.Handle, menu);
-            uint[] CommandPixels() => ReadPixels(menu, 38, 282, 94, 32);
+            SendMessageW(menu, 0x100, 40, 0);
+            SendMessageW(menu, 0x100, 40, 0);
+            SendMessageW(menu, 0x100, 39, 0);
+            nint sub = GetWindow(menu, 6);
+            Assert.NotEqual(menu, sub);
+            uint[] CommandPixels() => ReadPixels(sub, 38, 113, 94, 32);
             var enabled = CommandPixels();
             Timer();
             Assert.Null(window.Layout.CliStatus);
@@ -56,6 +62,7 @@ public partial class WindowTests
             reply.SetResult(new(busy, upgraded, upgraded ? "Updated agy 1.2.3 → 1.2.4" : "No upgrades"));
             PumpUntil(() => Update().Enabled);
             Assert.Equal(enabled, CommandPixels());
+            SendMessageW(menu, 0x100, 27, 0);
             SendMessageW(menu, 0x100, 27, 0);
             Assert.Equal(upgraded ? "Updated agy 1.2.3 → 1.2.4" : null, window.Layout.CliStatus);
             int hours = busy ? 1 : 12;
@@ -82,7 +89,7 @@ public partial class WindowTests
         try
         {
             var initialHeight = window.Layout.Height;
-            window.Menu(-1).Single(m => m.Label == "Update CLIs now").Invoke();
+            window.Menu().Single(m => m.Label == "Settings").Children!.Single(m => m.Label == "Update CLIs now").Invoke();
             Assert.Equal("Updating CLIs…", window.Layout.CliStatus);
             Assert.True(window.Layout.Height > initialHeight);
             reply.SetResult(new(false, false, "CLIs up to date"));
@@ -119,7 +126,7 @@ public partial class WindowTests
             var edge = Bounds();
             foreach (bool drag in new[] { false, true })
             {
-                window.Menu(-1).Single(item => item.Label == "Update CLIs now").Invoke();
+                window.Menu().Single(item => item.Label == "Settings").Children!.Single(item => item.Label == "Update CLIs now").Invoke();
                 Assert.Equal("CLIs up to date", window.Layout.CliStatus);
                 var widened = Bounds();
                 Assert.True(widened.Left < edge.Left && widened.Top < edge.Top);
@@ -156,7 +163,7 @@ public partial class WindowTests
             key.SetValue("QuotaGadget", $"\"{Environment.ProcessPath}\"");
             window.Show();
             Assert.Equal($"\"{Environment.ProcessPath}\" --startup", key.GetValue("QuotaGadget"));
-            window.Menu(-1).Single(m => m.Label == "Start with Windows").Invoke();
+            window.Menu().Single(m => m.Label == "Settings").Children!.Single(m => m.Label == "Start with Windows").Invoke();
             Assert.Null(key.GetValue("QuotaGadget"));
         }
         finally

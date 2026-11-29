@@ -86,8 +86,8 @@ public partial class WindowTests
         Assert.Empty(window.Layout.Cards);
         Assert.Equal(1, discoveries);
 
-        static void Remove(MainWindow window, Provider provider) => window.Menu(-1)
-            .Single(item => item.Label == "Remove account").Children!.Single(item => item.Icon == provider).Invoke();
+        static void Remove(MainWindow window, Provider provider) =>
+            window.CardMenu(window.Layout.Cards.Single(c => c.Account.Provider == provider).Account).Single().Invoke();
     }
 
     [Fact]
@@ -338,9 +338,9 @@ public partial class WindowTests
             Assert.True(Config.Load(path).Hidden);
             TrayClick();
             Assert.NotEqual(0, IsWindowVisible(hwnd));
-            window.Menu(-1).Single(m => m.Label == "Hide").Invoke();
+            window.Menu().Single(m => m.Label == "Hide").Invoke();
             Assert.Equal(0, IsWindowVisible(hwnd));
-            window.Menu(-1, tray: true).Single(m => m.Label == "Show gadget").Invoke();
+            window.Menu(tray: true).Single(m => m.Label == "Show gadget").Invoke();
             Assert.False(Config.Load(path).Hidden);
         }
         finally { CloseWindow(window); }
@@ -496,7 +496,7 @@ public partial class WindowTests
             Assert.Equal("Ultra", QuotaCache.Load(cachePath, accounts)[account].Tier);
 
             SetReply("g1-pro-tier");
-            window.Menu(-1).Single(m => m.Label == "Refresh now").Invoke();
+            window.Menu(tray: true).Single(m => m.Label == "Refresh now").Invoke();
             PumpUntil(() => !window.Refreshing && window.Layout.Cards[0].Tier == "Pro");
             Assert.Equal(3, File.ReadAllLines(sessions).Length);
             Assert.Equal("Pro", QuotaCache.Load(cachePath, accounts)[account].Tier);
@@ -545,7 +545,7 @@ public partial class WindowTests
             var config = new Config { Accounts = [account] };
             var window = new MainWindow(config, configPath);
             window.Show();
-            window.Menu(-1).Single(m => m.Label == "Add account").Children!.Single(m => m.Label == "Claude").Invoke();
+            window.Menu().Single(m => m.Label == "Add account").Children!.Single(m => m.Label == "Claude").Invoke();
             Assert.True(window.Layout.Waiting);
             PumpUntil(() => File.Exists(marker) && new FileInfo(marker).Length > 0);
             created = File.ReadAllText(marker).Trim();
@@ -590,32 +590,255 @@ public partial class WindowTests
     });
 
     [Fact]
-    public void ClickDoesNotSaveAndMenuAndDragPersistOrder() => OnDispatcher(() =>
+    public void GadgetTrayAndAddMenusFollowMinimalOneLevelStructureAndImportRules() => OnDispatcher(() =>
     {
+        using var fixture = new TempDirectory("QuotaGadget menus ");
+        string DefaultDir(Provider provider) => Path.Combine(fixture.FullName, provider.ToString());
+        string Env(string key) => Path.Combine(fixture.FullName, "env", key);
+        string codexDir = Directory.CreateDirectory(DefaultDir(Provider.Codex)).FullName;
+        string claudeDir = Directory.CreateDirectory(DefaultDir(Provider.Claude)).FullName;
+        string configPath = fixture.PathFor("accounts.json");
+        bool agyImportable = true;
+        fixture.WriteScript("agy.cmd", "@exit /b 1");
+        string? previousPath = Environment.GetEnvironmentVariable("PATH");
+        try
+        {
+            Environment.SetEnvironmentVariable("PATH", fixture.FullName);
+            var window = new MainWindow(configPath: configPath, discoverDefaults: () => []);
+            window.Show();
+            try
+            {
+                List<MenuItem> GadgetMenu() => window.Menu(defaultDir: DefaultDir, readEnvironment: Env, agyLogin: () => agyImportable);
+                List<MenuItem> TrayMenu() => window.Menu(tray: true, defaultDir: DefaultDir, readEnvironment: Env, agyLogin: () => agyImportable);
+
+                var gadget = GadgetMenu();
+                Assert.Equal(new[] { "Add account", "Settings", "Hide", "Exit" }, gadget.Select(m => m.Label));
+                Assert.Equal(new[] { false, false, true, false }, gadget.Select(m => m.Separator));
+                Assert.All(gadget, item => Assert.All(item.Children ?? [], child => Assert.Null(child.Children)));
+
+                var tray = TrayMenu();
+                Assert.Equal(new[] { "Hide gadget", "Refresh now", "Add account", "Settings", "Exit" }, tray.Select(m => m.Label));
+                Assert.Equal(new[] { false, false, true, false, true }, tray.Select(m => m.Separator));
+                Assert.All(tray, item => Assert.All(item.Children ?? [], child => Assert.Null(child.Children)));
+
+                var settings = gadget.Single(m => m.Label == "Settings").Children!;
+                Assert.Equal(new[] { "Always on top", "Start with Windows", "Auto-update CLIs", "Update CLIs now" }, settings.Select(m => m.Label));
+                Assert.Equal(new[] { false, false, false, true }, settings.Select(m => m.Separator));
+                Assert.Equal(new[] { true, true, true, false }, settings.Select(m => m.Check != null));
+
+                // No default logins on disk -> Add account has just the 3 provider rows.
+                var add = gadget.Single(m => m.Label == "Add account").Children!;
+                Assert.Equal(new[] { "Codex", "Claude", "Antigravity" }, add.Select(m => m.Label));
+                Assert.All(add, m => Assert.False(m.Separator));
+
+                // Conditional divider + Import Codex / Claude login visibility & 1-click read-only import.
+                File.WriteAllText(Path.Combine(codexDir, "auth.json"), "{}");
+                File.WriteAllText(Path.Combine(claudeDir, ".credentials.json"), "{}");
+                add = GadgetMenu().Single(m => m.Label == "Add account").Children!;
+                Assert.Equal(new[] { "Codex", "Claude", "Antigravity", "Import Codex login", "Import Claude login" }, add.Select(m => m.Label));
+                Assert.Equal(new[] { false, false, false, true, false }, add.Select(m => m.Separator));
+
+                add.Single(m => m.Label == "Import Codex login").Invoke();
+                Assert.Equal(new Account(Provider.Codex, codexDir), Assert.Single(Config.Load(configPath, DefaultDir).Accounts));
+                add = GadgetMenu().Single(m => m.Label == "Add account").Children!;
+                Assert.Equal(new[] { "Codex", "Claude", "Antigravity", "Import Claude login" }, add.Select(m => m.Label));
+                Assert.Equal(new[] { false, false, false, true }, add.Select(m => m.Separator));
+
+                // Antigravity auto-imports immediately when CanImport is true, then disables while present.
+                add.Single(m => m.Label == "Antigravity").Invoke();
+                Assert.False(window.Layout.Waiting);
+                Assert.Contains(new Account(Provider.Antigravity, ""), Config.Load(configPath, DefaultDir).Accounts);
+                Assert.False(GadgetMenu().Single(m => m.Label == "Add account").Children!.Single(m => m.Label == "Antigravity").Enabled);
+
+                // When removed and CanImport is false, clicking Antigravity starts sign-in instead of importing.
+                window.CardMenu(new(Provider.Antigravity, "")).Single().Invoke();
+                agyImportable = false;
+                GadgetMenu().Single(m => m.Label == "Add account").Children!.Single(m => m.Label == "Antigravity").Invoke();
+                PumpUntil(() => !window.Layout.Waiting && window.Layout.Status != null);
+                Assert.Equal("Antigravity sign-in failed. Try again.", window.Layout.Status);
+                Assert.DoesNotContain(new Account(Provider.Antigravity, ""), Config.Load(configPath, DefaultDir).Accounts);
+            }
+            finally
+            {
+                CloseWindow(window);
+                PumpUntil(() => window.Handle == 0);
+            }
+        }
+        finally { Environment.SetEnvironmentVariable("PATH", previousPath); }
+    });
+
+    [Fact]
+    public void CardContextMenuRemovesTargetedAccountInExpandedCollapsedAndKeyboardFlows() => OnDispatcher(() =>
+    {
+        using var dir = new TempDirectory("QuotaGadget card menu ");
+        using var first = new OwnedProfile(Provider.Codex);
+        using var second = new OwnedProfile(Provider.Claude);
+        using var third = new OwnedProfile(Provider.Codex);
+        var path = dir.PathFor("accounts.json");
+        var cachePath = dir.PathFor("cache.json");
+        var accounts = new List<Account> { first.Account, second.Account, third.Account };
+        QuotaCache.Save(cachePath, accounts.Select((a, i) =>
+            new CachedQuota(a, [new("Week", 20 * (i + 1), null)], null, $"acct{i}@example.test", DateTimeOffset.UtcNow)));
+        var window = new MainWindow(new Config { Accounts = [.. accounts] }, path);
+        window.Show();
+        try
+        {
+            void ContextAt(int dipX, int dipY)
+            {
+                double scale = GetDpiForWindow(window.Handle) / 96d;
+                var pt = new Point((int)Math.Round(dipX * scale), (int)Math.Round(dipY * scale));
+                ClientToScreen(window.Handle, ref pt);
+                SendMessageW(window.Handle, 0x7b, (nuint)window.Handle, (ushort)pt.X | (pt.Y << 16));
+            }
+            int PopupDipHeight(nint popup)
+            {
+                GetClientRect(popup, out var r);
+                return (int)Math.Round(r.Height * 96d / GetDpiForWindow(popup));
+            }
+
+            // Clicking header ••• or right-clicking header surface opens the 4-row gadget menu (height > 100 DIPs), even after selecting a card.
+            Click(window, 40, Layout.HeaderBottom + 8);
+            Click(window, window.Layout.ButtonX(Part.Menu) + 12, 15);
+            nint popup = GetWindow(window.Handle, 6);
+            Assert.True(PopupDipHeight(popup) > 100);
+            SendMessageW(popup, 0x100, 27, 0);
+
+            ContextAt(40, 12);
+            popup = GetWindow(window.Handle, 6);
+            Assert.True(PopupDipHeight(popup) > 100);
+            SendMessageW(popup, 0x100, 27, 0);
+
+            // Right-clicking the middle expanded card opens the 1-item Remove menu (48 DIPs) and removes only that card + cache entry.
+            int secondY = Layout.HeaderBottom + window.Layout.Cards[0].Height + 8;
+            ContextAt(40, secondY);
+            popup = GetWindow(window.Handle, 6);
+            Assert.Equal(48, PopupDipHeight(popup));
+            SendMessageW(popup, 0x100, 40, 0);
+            SendMessageW(popup, 0x100, 13, 0);
+            Assert.Equal(new[] { first.Account, third.Account }, Config.Load(path).Accounts);
+            Assert.DoesNotContain(second.Account, QuotaCache.Load(cachePath, accounts).Keys);
+            Assert.True(Directory.Exists(second.Account.ProfileDir));
+
+            // Right-clicking a compact cell in collapsed mode removes that cell's account.
+            Click(window, window.Layout.ButtonX(Part.Collapse) + 12, 15);
+            Assert.True(window.Layout.Collapsed);
+            int secondCellX = Layout.Margin + window.Layout.SummaryCell(1).Left + 8;
+            ContextAt(secondCellX, 15);
+            popup = GetWindow(window.Handle, 6);
+            Assert.Equal(48, PopupDipHeight(popup));
+            SendMessageW(popup, 0x100, 40, 0);
+            SendMessageW(popup, 0x100, 13, 0);
+            Assert.Equal(new[] { first.Account }, Config.Load(path).Accounts);
+
+            // Keyboard Tab + Shift+F10 (lp == -1) opens Remove for the selected account; with none left, Shift+F10 opens Gadget menu.
+            SendMessageW(window.Handle, 0x100, 9, 0);
+            SendMessageW(window.Handle, 0x7b, 0, -1);
+            popup = GetWindow(window.Handle, 6);
+            Assert.Equal(48, PopupDipHeight(popup));
+            SendMessageW(popup, 0x100, 40, 0);
+            SendMessageW(popup, 0x100, 13, 0);
+            Assert.Empty(Config.Load(path).Accounts);
+
+            SendMessageW(window.Handle, 0x7b, 0, -1);
+            popup = GetWindow(window.Handle, 6);
+            Assert.True(PopupDipHeight(popup) > 100);
+            SendMessageW(popup, 0x100, 27, 0);
+        }
+        finally
+        {
+            CloseWindow(window);
+            PumpUntil(() => window.Handle == 0);
+        }
+    });
+
+    [Fact]
+    public void ReorderTargetSlotsDragVisualsCancelAndPersistOrder() => OnDispatcher(() =>
+    {
+        var sample = new Card(new(Provider.Codex, "fixture"), "acct", null, null,
+            [new("Wk", Single: new("Week", 50, "", "", null))], false);
+        var singleLayout = new Layout([sample], null, false, 600);
+        Assert.Equal((0, -1), singleLayout.ReorderTarget(0, Layout.HeaderBottom + 60, 0));
+
+        var threeLayout = new Layout([sample, sample, sample], null, false, 600);
+        int h = sample.Height;
+        Assert.Equal((0, -1), threeLayout.ReorderTarget(0, Layout.HeaderBottom + 8, 0));
+        Assert.Equal((1, 2), threeLayout.ReorderTarget(0, Layout.HeaderBottom + h + 8, 0));
+        Assert.Equal((2, 3), threeLayout.ReorderTarget(0, Layout.HeaderBottom + 3 * h + 20, 0));
+        Assert.Equal((0, 0), threeLayout.ReorderTarget(2, Layout.HeaderBottom - 15, 0));
+        Assert.Equal((1, 1), threeLayout.ReorderTarget(2, Layout.HeaderBottom + h + 8, 0));
+        Assert.Equal((2, -1), threeLayout.ReorderTarget(2, Layout.HeaderBottom + 2 * h + 8, 0));
+
         using var dir = new TempDirectory();
         var path = dir.PathFor("accounts.json");
         Account Fixture() => new(Provider.Codex, Path.Combine(Config.Profiles, Guid.NewGuid().ToString("N")));
         var a = Fixture();
         var b = Fixture();
-        var window = new MainWindow(new Config { Accounts = [a, b] }, path);
+        var c = Fixture();
+
+        // 1-account drag is a safe visual and persistence no-op.
+        var oneWindow = new MainWindow(new Config { Accounts = [a] }, dir.PathFor("single.json"));
+        oneWindow.Show();
+        try
+        {
+            Mouse(oneWindow, 0x201, 34, Layout.HeaderBottom + 6);
+            Mouse(oneWindow, 0x200, 34, Layout.HeaderBottom + 30);
+            const uint dropBgr = 0xffcd60, dragBgr = 0x2a2a2a;
+            var pixels = ReadPixels(oneWindow, Layout.Margin, Layout.HeaderBottom, 200, oneWindow.Layout.Cards[0].Height);
+            Assert.DoesNotContain(dropBgr, pixels);
+            Assert.DoesNotContain(dragBgr, pixels);
+            Mouse(oneWindow, 0x202, 34, Layout.HeaderBottom + 30);
+            Assert.False(File.Exists(dir.PathFor("single.json")));
+        }
+        finally
+        {
+            CloseWindow(oneWindow);
+            PumpUntil(() => oneWindow.Handle == 0);
+        }
+
+        var window = new MainWindow(new Config { Accounts = [a, b, c] }, path);
         try
         {
             window.Show();
             Click(window, 40, 15);
             Assert.False(File.Exists(path));
-            var menu = window.Menu(0);
-            var up = menu.Single(m => m.Label == "Move account").Children![0].Children!.Single(m => m.Label == "Move up");
-            Assert.False(up.Enabled);
-            up.Invoke();
+
+            int cardH = window.Layout.Cards[0].Height;
+            int first = Layout.HeaderBottom + 6;
+            int second = first + cardH;
+            int third = second + cardH;
+            const uint dropBgr = 0xffcd60, dragBgr = 0x2a2a2a;
+
+            // Dragging card 0 onto card 1 highlights card 0 and draws the crisp drop-indicator line below card 1.
+            Mouse(window, 0x201, 34, first);
+            Mouse(window, 0x200, 34, second);
+            Assert.Contains(dragBgr, ReadPixels(window, 240, Layout.HeaderBottom + 4, 8, 8));
+            Assert.Contains(dropBgr, ReadPixels(window, 120, Layout.HeaderBottom + 2 * cardH - 2, 8, 4));
+
+            // Esc cancels the drag cleanly without reordering or saving.
+            SendMessageW(window.Handle, 0x100, 27, 0);
+            Mouse(window, 0x202, 34, second);
             Assert.False(File.Exists(path));
-            menu.Single(m => m.Label == "Move account").Children![0].Children!.Single(m => m.Label == "Move down").Invoke();
-            Assert.Equal(new[] { b, a }, Config.Load(path).Accounts);
-            Assert.False(window.Menu(1).Single(m => m.Label == "Move account").Children![1].Children!.Single(m => m.Label == "Move down").Enabled);
-            int first = Layout.HeaderBottom + 6, second = first + window.Layout.Cards[0].Height;
-            Mouse(window, 0x201, 34, second);
+            Assert.DoesNotContain(dropBgr, ReadPixels(window, 120, Layout.HeaderBottom + 2 * cardH - 2, 8, 4));
+
+            // WM_CAPTURECHANGED also cancels cleanly.
+            Mouse(window, 0x201, 34, first);
+            Mouse(window, 0x200, 34, third);
+            ReleaseCapture();
+            Mouse(window, 0x202, 34, third);
+            Assert.False(File.Exists(path));
+
+            // Dropping card 0 onto card 2 moves it to the end ([b, c, a]), and dragging card 2 back above card 0 moves it to index 0 ([a, b, c]).
+            Mouse(window, 0x201, 34, first);
+            Mouse(window, 0x200, 34, third);
+            Mouse(window, 0x202, 34, third);
+            Assert.Equal(new[] { b, c, a }, Config.Load(path).Accounts);
+
+            Mouse(window, 0x201, 34, third);
             Mouse(window, 0x200, 34, first);
             Mouse(window, 0x202, 34, first);
-            Assert.Equal(new[] { a, b }, Config.Load(path).Accounts);
+            Assert.Equal(new[] { a, b, c }, Config.Load(path).Accounts);
+
+            // Dragging title bar or card body still moves the gadget window.
             GetWindowRect(window.Handle, out var before);
             Mouse(window, 0x201, 40, 15);
             Mouse(window, 0x200, 50, 25);
@@ -623,11 +846,12 @@ public partial class WindowTests
             GetWindowRect(window.Handle, out var after);
             Assert.True(after.Left > before.Left && after.Top > before.Top);
             Assert.NotNull(Config.Load(path).Left);
-            var top = window.Menu(0).Single(m => m.Label == "Always on top");
+
+            var top = window.Menu().Single(m => m.Label == "Settings").Children!.Single(m => m.Label == "Always on top");
             Assert.True(top.Checked);
             top.Invoke();
             Assert.False(Config.Load(path).AlwaysOnTop);
-            Assert.False(window.Menu(0).Single(m => m.Label == "Always on top").Checked);
+            Assert.False(window.Menu().Single(m => m.Label == "Settings").Children!.Single(m => m.Label == "Always on top").Checked);
         }
         finally
         {
