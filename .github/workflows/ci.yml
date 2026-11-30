@@ -25,7 +25,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: win-x64
-          path: dist-v1/QuotaGadget.exe
+          path: dist/QuotaGadget.exe
           if-no-files-found: error
 
   release:

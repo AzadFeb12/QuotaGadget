@@ -6,7 +6,7 @@ using namespace System.IO
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
-$assets = Join-Path (Split-Path $PSScriptRoot) 'src\QuotaGadget\Assets'
+$assets = Join-Path (Split-Path $PSScriptRoot) 'resources\Assets'
 
 function New-StarPath {
     $path = [GraphicsPath]::new()
@@ -91,7 +91,7 @@ function New-IconFrame([int]$size, [string]$kind) {
     return ,$data
 }
 foreach ($kind in 'Gadget','TrayDark','TrayLight') {
-    $sizes = @(16,24,32,48,256)
+    $sizes = if ($kind -eq 'Gadget') { @(16,24,32,48,256) } else { @(16,24,32,48) }
     $stream = [MemoryStream]::new()
     $writer = [BinaryWriter]::new($stream)
     $writer.Write([uint16]0)

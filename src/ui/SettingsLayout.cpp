@@ -1,0 +1,143 @@
+#include "LayoutBuilder.h"
+
+namespace qg {
+
+namespace {
+struct SettingsBuilder : Builder {
+    using Builder::Builder;
+    void section(float y, const wchar_t* label) { text({16, y, 244, 22}, label, 13, Ink::Primary, true); }
+    void accountRow(int i, bool lifted) {
+        const auto& row = cfg.rows[static_cast<size_t>(i)];
+        auto r = out.cards[static_cast<size_t>(i)];
+        r.y += v.reorder.offset(i);
+        if (lifted) add(Mark::Shadow, r, Ink::Elevated, 8);
+        box(r, lifted ? Ink::Elevated : Ink::Tonal, 8);
+        add(Mark::Grip, {20, r.y + 6, 16, 22}, Ink::Secondary);
+        add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
+        text({67, r.y, 169, 34}, utf8ToWide(shortAccountLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary,
+             true);
+        region(r, Action::ReorderAccount, formatAccountTooltip(row, v.now), i);
+        Rect remove{240, r.y + 4, 28, 26};
+        add(Mark::Close, remove, Ink::Secondary);
+        region(remove, Action::Remove, L"Remove account", i);
+    }
+    template <size_t N>
+    void segments(float y, const wchar_t* titleText, const wchar_t* const (&labels)[N], const Action (&actions)[N],
+                  size_t selected) {
+        text({25, y, 62, 34}, titleText);
+        Rect group{100, y + 4, 161, 26};
+        box(group, Ink::Tonal, 8);
+        const float width = (group.w - 5) / N;
+        for (size_t j = 0; j < N; ++j) {
+            Rect r{group.x + 2 + static_cast<float>(j) * width, group.y + 2, width, 22};
+            const bool chosen = j == selected;
+            if (chosen) box(r, Ink::Elevated, 6);
+            text(r, labels[j], 11, chosen ? Ink::Primary : Ink::SecondaryText, chosen, Align::Center);
+            region(r, actions[j]);
+        }
+    }
+    void toggle(float x, float y, bool on) {
+        box({x, y, 32, 18}, on ? Ink::Accent : Ink::Track, 9);
+        box({x + (on ? 16.0f : 3.0f), y + 3, 12, 12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
+    }
+    void settings() {
+        text({15, 10, 150, 29}, L"Settings", 20, Ink::Primary, true);
+        Rect done{219, 12, 52, 25};
+        chip(done, L"Done");
+        region(done, Action::Done);
+        clipped = true;
+        section(47, L"Accounts");
+        float y = 72;
+        const int lifted = v.reorder.lifted(), count = static_cast<int>(cfg.rows.size());
+        for (int i = 0; i < count; ++i) {
+            out.cards.push_back({14, y, 258, ReorderState::height});
+            if (i != lifted) accountRow(i, false);
+            y += ReorderState::pitch;
+        }
+        if (lifted >= 0 && lifted < count) accountRow(lifted, true);
+        if (cfg.rows.empty()) {
+            text({18, y, 250, 22}, L"No accounts added", 12, Ink::SecondaryText);
+            y += 24;
+        }
+        y += 8;
+        section(y, L"Add account");
+        y += 25;
+        const bool hasAg = std::any_of(cfg.rows.begin(), cfg.rows.end(), [](const AccountRow& r) {
+            return r.account.provider == ProviderKind::Antigravity;
+        });
+        float x = 14;
+        for (int j = 0; j < 3; ++j) {
+            const bool disabled = v.signingIn || (j == 2 && hasAg);
+            Rect r{x, y, j == 0 ? 69.0f : j == 1 ? 74.0f : 103.0f, 27};
+            chip(r,
+                 j == 0   ? L"+ Codex"
+                 : j == 1 ? L"+ Claude"
+                 : hasAg  ? L"Antigravity ✓"
+                          : L"+ Antigravity",
+                 disabled ? Ink::Secondary : Ink::Primary);
+            if (!disabled)
+                region(r, j == 0 ? Action::AddCodex : j == 1 ? Action::AddClaude : Action::AddAntigravity);
+            x += r.w + 6;
+        }
+        y += 31;
+        if (v.signingIn || !v.status.empty()) {
+            text({18, y, v.signingIn ? 186.0f : 250.0f, 27}, v.status.empty() ? L"Signing in…" : v.status, 11,
+                 Ink::SecondaryText);
+            if (v.signingIn) {
+                Rect cancel{213, y, 58, 25};
+                chip(cancel, L"Cancel");
+                region(cancel, Action::Cancel);
+            }
+            y += 29;
+        }
+        y += 9;
+        section(y, L"Preferences");
+        y += 25;
+        for (int j = 0; j < 2; ++j) {
+            const float cy = y + static_cast<float>(j * 34);
+            text({25, cy, 170, 34}, j == 0 ? L"Always on top" : L"Start with Windows");
+            const bool on = j == 0 ? cfg.alwaysOnTop : cfg.startWithWindows;
+            toggle(228, cy + 8, on);
+            region({16, cy, 254, 34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
+            box({25, cy + 33, 235, 1}, Ink::Divider);
+        }
+        segments(y + 68, L"Theme", {L"Auto", L"Dark", L"Light"},
+                 {Action::ThemeAuto, Action::ThemeDark, Action::ThemeLight},
+                 cfg.theme == "light"  ? 2
+                 : cfg.theme == "dark" ? 1
+                                       : 0);
+        y += 113;
+        section(y, L"CLIs");
+        y += 25;
+        text({25, y, 109, 30}, L"Auto-update CLIs");
+        toggle(131, y + 6, cfg.autoUpdateClis);
+        region({16, y, 153, 30}, Action::AutoUpdateClis,
+               cfg.autoUpdateClis ? L"Auto-updates on" : L"Auto-updates off");
+        Rect update{177, y + 2, 83, 26};
+        const bool canUpdate = v.cliUpdateAvailable && !v.updatingClis;
+        chip(update, v.updatingClis ? L"Updating…" : L"Update now", canUpdate ? Ink::Primary : Ink::Secondary);
+        if (canUpdate) region(update, Action::UpdateClis);
+        std::wstring status = v.cliUpdateStatus;
+        if (status.empty())
+            status = !v.cliUpdateAvailable ? L"Updates unavailable in isolated mode"
+                     : cfg.autoUpdateClis  ? L"Auto-updates every 12h"
+                                           : L"Auto-updates off";
+        text({25, y + 31, 235, 20}, status, 11, Ink::SecondaryText);
+        region({25, y + 31, 235, 20}, Action::Detail, status);
+        y += 62;
+        Rect hide{17, y, 89, 24}, quit{218, y, 50, 24};
+        text(hide, L"Hide to tray", 11, Ink::SecondaryText);
+        region(hide, Action::Hide);
+        text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right);
+        region(quit, Action::Quit);
+        vertical(44, y + 38);
+    }
+};
+} // namespace
+Layout makeSettingsLayout(const AppConfig& config, const View& view) {
+    SettingsBuilder builder(config, view);
+    builder.settings();
+    return std::move(builder.out);
+}
+
+} // namespace qg

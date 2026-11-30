@@ -1,0 +1,217 @@
+#include "Process.h"
+#include "core/Json.h"
+#include <algorithm>
+#include <stdexcept>
+
+namespace qg {
+
+namespace {
+std::vector<wchar_t> childEnvironment(const Environment& overrides) {
+    wchar_t* all = GetEnvironmentStringsW();
+    if (!all) throw std::runtime_error("Environment unavailable");
+    struct Free {
+        wchar_t* p;
+        ~Free() { FreeEnvironmentStringsW(p); }
+    } free{all};
+    Environment vars;
+    for (auto p = all; *p; p += wcslen(p) + 1) {
+        std::wstring entry(p);
+        auto split = entry.find(L'=', 1);
+        if (split != entry.npos) vars[entry.substr(0, split)] = entry.substr(split + 1);
+    }
+    for (const auto& [k, v] : overrides) {
+        if (v.empty())
+            vars.erase(k);
+        else
+            vars[k] = v;
+    }
+    std::vector<wchar_t> block;
+    for (const auto& [k, v] : vars) {
+        auto entry = k + L"=" + v;
+        block.insert(block.end(), entry.begin(), entry.end());
+        block.push_back(0);
+    }
+    if (block.empty()) block.push_back(0);
+    block.push_back(0);
+    return block;
+}
+struct AttributeList {
+    std::vector<unsigned char> bytes;
+    PPROC_THREAD_ATTRIBUTE_LIST list{};
+    ~AttributeList() {
+        if (list) DeleteProcThreadAttributeList(list);
+    }
+    bool setHandles(HANDLE (&handles)[3]) {
+        SIZE_T size{};
+        InitializeProcThreadAttributeList(nullptr, 1, 0, &size);
+        bytes.resize(size);
+        auto buffer = reinterpret_cast<PPROC_THREAD_ATTRIBUTE_LIST>(bytes.data());
+        if (!InitializeProcThreadAttributeList(buffer, 1, 0, &size)) return false;
+        list = buffer;
+        return UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles, sizeof(handles),
+                                         nullptr, nullptr) != FALSE;
+    }
+};
+struct JobDrain {
+    HANDLE job;
+    bool updating;
+    bool completed = false;
+    ~JobDrain() {
+        if (!updating || completed) return;
+        if (!TerminateJobObject(job, 1)) return;
+        const auto until = GetTickCount64() + 1000;
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+        while (GetTickCount64() < until &&
+               QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr) &&
+               info.ActiveProcesses)
+            Sleep(10);
+    }
+};
+std::optional<Json> reply(std::string_view line, int id) {
+    try {
+        auto j = Json::parse(line);
+        if (j["id"].number(-1) == id && j["method"].kind == Json::Null) {
+            if (j["error"].kind != Json::Null) return Json{};
+            return j["result"];
+        }
+    } catch (const std::exception&) {
+    }
+    return std::nullopt;
+}
+bool sendLine(HANDLE pipe, std::string line) {
+    line.push_back('\n');
+    DWORD sent{};
+    // Each request fits the requested pipe capacity and follows the previous reply.
+    return line.size() <= 65536 && WriteFile(pipe, line.data(), static_cast<DWORD>(line.size()), &sent, nullptr) &&
+           sent == line.size();
+}
+} // namespace
+
+std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
+                                            Environment env, const wchar_t* arguments, CancelToken stop,
+                                            ULONGLONG deadline, const RpcHandshake* rpc) {
+    if (cli.empty() || stop.stop_requested() || (deadline != 0 && GetTickCount64() >= deadline))
+        return std::nullopt;
+    const bool updating = mode == ProcessMode::Version || mode == ProcessMode::Update;
+    auto exe = cli;
+    auto cmd = L"\"" + exe + L"\" " + arguments;
+    if (_wcsicmp(fileExtension(cli).c_str(), L".cmd") == 0) {
+        wchar_t sys[MAX_PATH]{};
+        if (!GetSystemDirectoryW(sys, MAX_PATH)) return std::nullopt;
+        exe = joinPath(sys, L"cmd.exe");
+        env[L"QuotaGadgetCli"] = cli;
+        cmd = L"\"" + exe + L"\" /d /v:off /s /c \"\"%QuotaGadgetCli%\" " + arguments + L"\"";
+    }
+    auto block = childEnvironment(env);
+    SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+    KernelHandle in, writer, reader, out,
+        errors(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs, OPEN_EXISTING, 0,
+                           nullptr));
+    if (errors.value == INVALID_HANDLE_VALUE || !CreatePipe(&in.value, &writer.value, &attrs, 65536) ||
+        !CreatePipe(&reader.value, &out.value, &attrs, 65536) ||
+        !SetHandleInformation(writer.value, HANDLE_FLAG_INHERIT, 0) ||
+        !SetHandleInformation(reader.value, HANDLE_FLAG_INHERIT, 0))
+        return std::nullopt;
+    HANDLE inherited[]{in.value, out.value, errors.value};
+    AttributeList allowed;
+    if (!allowed.setHandles(inherited)) return std::nullopt;
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof(si);
+    si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+    si.StartupInfo.hStdInput = in.value;
+    si.StartupInfo.hStdOutput = out.value;
+    si.StartupInfo.hStdError = errors.value;
+    si.lpAttributeList = allowed.list;
+    KernelHandle job(CreateJobObjectW(nullptr, nullptr));
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (!job.value ||
+        !SetInformationJobObject(job.value, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+        return std::nullopt;
+    PROCESS_INFORMATION pi{};
+    const DWORD flags =
+        CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, block.data(),
+                        cwd.empty() ? nullptr : cwd.c_str(), &si.StartupInfo, &pi))
+        return std::nullopt;
+    KernelHandle process(pi.hProcess), thread(pi.hThread);
+    if (!AssignProcessToJobObject(job.value, process.value)) {
+        TerminateProcess(process.value, 1);
+        return std::nullopt;
+    }
+    JobDrain drain{job.value, updating};
+    if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return std::nullopt;
+    in.close();
+    out.close();
+    errors.close();
+    if (rpc) {
+        if (!sendLine(writer.value, std::string(rpc->initial))) return std::nullopt;
+    } else
+        writer.close();
+
+    std::string buffer;
+    int expected = 1;
+    if (!deadline) {
+        const auto seconds = mode == ProcessMode::Usage ? 90 : 600;
+        deadline = GetTickCount64() + static_cast<ULONGLONG>(seconds) * 1000;
+    }
+    while (!stop.stop_requested() && GetTickCount64() < deadline) {
+        DWORD available{};
+        if (!PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr)) {
+            if (GetLastError() != ERROR_BROKEN_PIPE) return std::nullopt;
+            available = 0;
+        }
+        if (available) {
+            char bytes[8192];
+            DWORD n{};
+            if (!ReadFile(reader.value, bytes, (std::min)(available, static_cast<DWORD>(sizeof(bytes))), &n,
+                          nullptr))
+                return std::nullopt;
+            if (rpc || (mode != ProcessMode::Login && mode != ProcessMode::Update)) {
+                if (buffer.size() + n > (mode == ProcessMode::Version ? 4096u : 4u * 1024 * 1024))
+                    return std::nullopt;
+                buffer.append(bytes, n);
+            }
+            if (rpc) {
+                size_t end;
+                while ((end = buffer.find('\n')) != buffer.npos) {
+                    auto result = reply(std::string_view(buffer).substr(0, end), expected);
+                    buffer.erase(0, end + 1);
+                    if (!result) continue;
+                    if (result->kind != Json::Object) return std::nullopt;
+                    if (expected == 2) return result->dump();
+                    const auto next = rpc->next(*result, cwd);
+                    if (!next || !sendLine(writer.value, *next)) return std::nullopt;
+                    expected = 2;
+                }
+            }
+            continue;
+        }
+        const HANDLE events[]{process.value, stop.event()};
+        const auto wait = WaitForMultipleObjects(stop.event() ? 2 : 1, events, FALSE, 25);
+        if (wait == WAIT_OBJECT_0 + 1) return std::nullopt;
+        if (wait == WAIT_FAILED) return std::nullopt;
+        if (wait == WAIT_OBJECT_0) {
+            if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) && available) continue;
+            DWORD code{};
+            if (rpc || !GetExitCodeProcess(process.value, &code) || code != 0) return std::nullopt;
+            if (updating) {
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+                if (!QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation, &info, sizeof(info),
+                                               nullptr))
+                    return std::nullopt;
+                if (info.ActiveProcesses) {
+                    if (stop.wait(25)) return std::nullopt;
+                    continue;
+                }
+                // Descendants may have written output just before their final exit.
+                if (PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr) && available) continue;
+                drain.completed = true;
+            }
+            return buffer;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace qg

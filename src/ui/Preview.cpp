@@ -1,0 +1,178 @@
+#include "Preview.h"
+#include "RenderGraphics.h"
+#include "platform/FileSystem.h"
+#include <wincodec.h>
+#include <wrl/client.h>
+#include <cmath>
+#include <ctime>
+
+namespace qg {
+
+using Microsoft::WRL::ComPtr;
+
+namespace {
+ComPtr<IWICImagingFactory> imaging() {
+    ComPtr<IWICImagingFactory> wic;
+    check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
+    return wic;
+}
+void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& path) {
+    ComPtr<IWICStream> stream;
+    check(wic->CreateStream(&stream));
+    check(stream->InitializeFromFilename(path.c_str(), GENERIC_WRITE));
+    ComPtr<IWICBitmapEncoder> encoder;
+    check(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder));
+    check(encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache));
+    ComPtr<IWICBitmapFrameEncode> frame;
+    check(encoder->CreateNewFrame(&frame, nullptr));
+    check(frame->Initialize(nullptr));
+    UINT w = 0, h = 0;
+    check(bitmap->GetSize(&w, &h));
+    check(frame->SetSize(w, h));
+    check(frame->SetResolution(192, 192));
+    auto format = GUID_WICPixelFormat32bppBGRA;
+    check(frame->SetPixelFormat(&format));
+    check(frame->WriteSource(bitmap, nullptr));
+    check(frame->Commit());
+    check(encoder->Commit());
+}
+} // namespace
+
+void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path) {
+    auto wic = imaging();
+    ComPtr<ID2D1Factory> d2d;
+    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
+    ComPtr<IWICBitmap> bitmap;
+    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(layout.width * 2)),
+                            static_cast<UINT>(std::ceil(layout.height * 2)), GUID_WICPixelFormat32bppPBGRA,
+                            WICBitmapCacheOnLoad, &bitmap));
+    check(bitmap->SetResolution(192, 192));
+    ComPtr<ID2D1RenderTarget> target;
+    check(d2d->CreateWicBitmapRenderTarget(
+        bitmap.Get(),
+        D2D1::RenderTargetProperties(D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+                                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                     192, 192),
+        &target));
+    target->BeginDraw();
+    target->Clear(D2D1::ColorF(0, 0));
+    // Composite the glass over a neutral desktop while keeping the corners transparent.
+    ComPtr<ID2D1SolidColorBrush> backdrop;
+    check(target->CreateSolidColorBrush(
+        paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
+    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius),
+                                 backdrop.Get());
+    auto hr = renderer.draw(target.Get(), layout);
+    check(target->EndDraw());
+    check(hr);
+    renderer.detach();
+    target.Reset();
+    writePng(wic.Get(), bitmap.Get(), path);
+}
+
+Layout makeIconSheetLayout() {
+    Layout sheet;
+    sheet.width = 336;
+    sheet.height = 196;
+    sheet.cornerRadius = 12;
+    for (int theme = 0; theme < 2; ++theme) {
+        const float top = theme == 0 ? 0.0f : 98.0f;
+        Item bg;
+        bg.mark = Mark::Box;
+        bg.rect = {4, top + 4, 328, 90};
+        bg.radius = 8;
+        bg.ink = theme ? Ink::LightTaskbar : Ink::DarkTaskbar;
+        sheet.items.push_back(bg);
+        const Ink ink = theme ? Ink::DarkInk : Ink::LightInk;
+        Item heading;
+        heading.mark = Mark::Text;
+        heading.rect = {12, top + 3, 300, 18};
+        heading.ink = ink;
+        heading.size = 10;
+        heading.bold = true;
+        heading.text = theme ? L"Light taskbar" : L"Dark taskbar";
+        sheet.items.push_back(heading);
+        const int sizes[] = {48, 32, 24, 16};
+        const float centers[] = {48, 128, 208, 288};
+        for (int j = 0; j < 4; ++j) {
+            const float side = static_cast<float>(sizes[j]) / 2;
+            Item icon;
+            icon.mark = theme ? Mark::TrayLight : Mark::TrayDark;
+            icon.rect = {centers[j] - side / 2, top + 47 - side / 2, side, side};
+            sheet.items.push_back(icon);
+            Item size;
+            size.mark = Mark::Text;
+            size.rect = {centers[j] - 26, top + 69, 52, 18};
+            size.ink = ink;
+            size.size = 9;
+            size.align = Align::Center;
+            size.text = std::to_wstring(sizes[j]) + L" px";
+            sheet.items.push_back(std::move(size));
+        }
+    }
+    return sheet;
+}
+
+int renderAllPreviews(const std::wstring& directory) {
+    try {
+        createDirectories(directory);
+        Renderer renderer;
+        std::tm local{};
+        local.tm_year = 126;
+        local.tm_mon = 2;
+        local.tm_mday = 18;
+        local.tm_hour = 17;
+        local.tm_min = 28;
+        local.tm_isdst = -1;
+        View view;
+        view.now = static_cast<int64_t>(std::mktime(&local));
+        const auto now = view.now;
+        AppConfig config;
+        config.rows = {{{ProviderKind::Codex, {}},
+                        {{{"5h", 14, now + 17280}, {"Week", 34, now + 597600}},
+                         "Pro",
+                         "alex@example.com",
+                         "",
+                         2,
+                         {now + 86400 * 7, now + 86400 * 14},
+                         now}},
+                       {{ProviderKind::Claude, {}},
+                        {{{"5h", 62, now + 7980}, {"Week", 18, now + 363600}},
+                         "Max 5×",
+                         "studio@example.com",
+                         "",
+                         -1,
+                         {},
+                         now}},
+                       {{ProviderKind::Antigravity, {}},
+                        {{{"Gemini 5h", 8, now + 10980},
+                          {"Gemini Week", 26, now + 532800},
+                          {"Claude/GPT 5h", 83, now + 3120},
+                          {"Claude/GPT Week", 59, now + 342000}},
+                         "Ultra",
+                         "orbit@example.com",
+                         "",
+                         -1,
+                         {},
+                         now}}};
+        for (bool light : {false, true}) {
+            view.light = light;
+            const std::wstring prefix = light ? L"light-" : L"dark-";
+            view.face = Face::Gadget;
+            for (bool compact : {false, true}) {
+                config.compact = compact;
+                auto name = prefix + (compact ? L"compact.png" : L"radial.png");
+                savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, name));
+            }
+            config.theme = light ? "light" : "dark";
+            view.face = Face::Settings;
+            savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
+        }
+        savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
+        return 0;
+    } catch (...) {
+        return 1;
+    }
+}
+
+} // namespace qg
