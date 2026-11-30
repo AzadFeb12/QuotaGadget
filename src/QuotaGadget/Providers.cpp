@@ -72,6 +72,20 @@ std::string normalizePlan(const std::string& plan) {
         {"ultra", "Ultra"}, {"ultra-lite", "Ultra Lite"}}) if (plan == id) return name;
     return {};
 }
+std::string formatTier(const Json& tier) {
+    auto id = tier["id"].text();
+    if (id.size() > 8 && id.starts_with("g1-") && id.ends_with("-tier")) {
+        auto name = normalizePlan(id.substr(3, id.size()-8));
+        if (!name.empty()) return name;
+    }
+    auto name = tier["name"].text();
+    constexpr std::string_view prefix = "Google AI ";
+    if (name.starts_with(prefix)) name.erase(0,prefix.size());
+    if (!plainText(name) || name == "Google AI") return {};
+    if (name == "Ultra (5x)") return "Ultra 5×";
+    if (name == "Ultra (20x)") return "Ultra 20×";
+    return name;
+}
 Json claims(const std::string& jwt) {
     const auto a = jwt.find('.'), b = jwt.find('.', a == jwt.npos ? 0 : a + 1);
     if (a == jwt.npos || b == jwt.npos || jwt.find('.', b + 1) != jwt.npos || b - a > 65536) return {};
@@ -124,8 +138,11 @@ Quota provider::parseDaemon(const Json& summary, const Json& data) {
     groups(q, nested.kind == Json::Array ? nested : summary["groups"], true);
     const auto& status = data["userStatus"];
     q.email = address(status["email"]);
-    q.tier = status["planStatus"]["planInfo"]["planName"].text(status["userTier"]["name"].text());
-    if (!plainText(q.tier)) q.tier.clear();
+    q.tier = formatTier(status["userTier"]);
+    if (q.tier.empty()) {
+        auto plan = status["planStatus"]["planInfo"]["planName"].text();
+        if (plainText(plan)) q.tier = std::move(plan);
+    }
     if (q.windows.empty()) {
         for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items) {
             if (!enabled(m)) continue;
@@ -152,18 +169,7 @@ void provider::readIdentity(Provider p, const Json& auth, const Json& metadata, 
     }
 }
 std::string provider::displayTier(const Json& data) {
-    const auto& tier = data["_meta"]["antigravity"]["tier"];
-    auto id = tier["id"].text();
-    if (id.size() > 8 && id.starts_with("g1-") && id.ends_with("-tier")) {
-        auto name = normalizePlan(id.substr(3, id.size()-8));
-        if (!name.empty()) return name;
-    }
-    auto name = tier["name"].text();
-    if (name.starts_with("Google AI ")) name.erase(0,10);
-    if (!plainText(name) || name == "Google AI") return {};
-    if (name == "Ultra (5x)") return "Ultra 5×";
-    if (name == "Ultra (20x)") return "Ultra 20×";
-    return name;
+    return formatTier(data["_meta"]["antigravity"]["tier"]);
 }
 Quota provider::historySample(const Json& history, int64_t now) {
     const auto v = integer(history["version"], 2);

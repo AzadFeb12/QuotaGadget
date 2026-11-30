@@ -238,6 +238,13 @@ void providerParserTests() {
         {"label":"Claude Disabled","disabled":true,"quotaInfo":{"remainingFraction":0}}]}}})"));
     check(legacy.windows.size()==2 && legacy.windows[0].name=="Gemini" && legacy.windows[0].used==25 &&
           legacy.windows[1].name=="Claude/GPT" && legacy.windows[1].used==80,"legacy daemon model pools");
+    const auto paid=provider::parseDaemon({},Json::parse(R"({"userStatus":{
+        "planStatus":{"planInfo":{"planName":"Pro"}},
+        "userTier":{"id":"g1-ultra-tier","name":"Google AI Ultra"}}})"));
+    check(paid.tier=="Ultra","daemon subscription tier takes precedence over the base plan");
+    const auto named=provider::parseDaemon({},Json::parse(R"json({"userStatus":{
+        "planStatus":{"planInfo":{"planName":"Pro"}},"userTier":{"name":"Google AI Ultra (5x)"}}})json"));
+    check(named.tier=="Ultra 5×","daemon subscription tier name uses ACP formatting");
     auto hist=Json::parse(R"({"version":2,"samples":[{"t":9000000,"org":"test","u":{"sd":65}},{"t":8000000,"org":"test","u":{"sd":42}}]})");
     auto desktop=provider::historySample(hist,9001);
     check(desktop.windows.size()==1 && desktop.windows[0].used==65 && desktop.fetched==9000,"latest desktop history");
