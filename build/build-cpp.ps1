@@ -58,18 +58,18 @@ try {
     if ($LASTEXITCODE) { throw "Application link failed ($LASTEXITCODE)" }
     $bytes = (Get-Item $exe).Length
     Write-Host "dist-v1\QuotaGadget.exe ($bytes bytes)"
-    if ($bytes -ge 650KB) { throw 'QuotaGadget must be smaller than 650 KiB' }
+    if ($bytes -ge 600KB) { throw 'QuotaGadget must be smaller than 600 KiB' }
     $retiredExe = Join-Path $dist 'QuotaGadget-Minimal.exe'
     if (Test-Path -LiteralPath $retiredExe -PathType Leaf) { Remove-Item -LiteralPath $retiredExe }
     if ($previewDir) {
         [void](New-Item -ItemType Directory -Force $previewDir)
         $previewArgs = '--render-previews "' + $previewDir.TrimEnd('\') + '"'
         Run-Program $exe $previewArgs
-        foreach ($name in 'dark-card','dark-radial','dark-settings',
-                           'light-card','light-radial','light-settings','icon-b1-sheet') {
+        foreach ($name in 'dark-radial','dark-compact','dark-settings',
+                           'light-radial','light-compact','light-settings','icon-b1-sheet') {
             if (!(Test-Path -LiteralPath (Join-Path $previewDir "$name.png"))) { throw "Missing preview $name.png" }
         }
-        foreach ($name in 'dark-pill','light-pill') {
+        foreach ($name in 'dark-card','light-card','dark-pill','light-pill') {
             $retiredPreview = Join-Path $previewDir "$name.png"
             if (Test-Path -LiteralPath $retiredPreview -PathType Leaf) { Remove-Item -LiteralPath $retiredPreview }
         }

@@ -202,7 +202,7 @@ Config loadConfig(const fs::path& path) {
     c.top=coordinate(root["top"]);
     c.alwaysOnTop=root["alwaysOnTop"].flag(true);
     c.startWithWindows=root["startWithWindows"].flag();
-    if (!root["collapsed"].flag() && root["skin"].text()=="radial") c.skin=Skin::Radial;
+    c.compact=root["collapsed"].flag();
     c.hidden=root["hidden"].flag();
     auto theme=root["theme"].text();
     if (theme=="dark" || theme=="light") c.theme=theme;
@@ -223,8 +223,7 @@ void saveConfig(const fs::path& path,Config& c) {
     root.set("left",c.left ? Json::num(*c.left) : Json{});
     root.set("top",c.top ? Json::num(*c.top) : Json{});
     root.set("alwaysOnTop",Json::boolean(c.alwaysOnTop)); root.set("startWithWindows",Json::boolean(c.startWithWindows));
-    root.set("skin",Json::str(c.skin==Skin::Radial ? "radial" : "card"));
-    std::erase_if(root.fields,[](const auto& field){return field.first=="collapsed";});
+    root.set("collapsed",Json::boolean(c.compact));
     root.set("hidden",Json::boolean(c.hidden));
     root.set("theme",Json::str(c.theme));
     writeAtomic(path,root.dump());

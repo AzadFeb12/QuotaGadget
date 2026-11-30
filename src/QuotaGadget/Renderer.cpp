@@ -61,12 +61,6 @@ D2D1_COLOR_F color(Ink ink, bool light) {
     default: return ColorF(0xffffff);
     }
 }
-std::pair<D2D1_COLOR_F, D2D1_COLOR_F> meterColors(Ink ink, bool light) {
-    using D2D1::ColorF;
-    if (ink == Ink::Mint) return {ColorF(light ? 0x059669 : 0x10b981), ColorF(light ? 0x10b981 : 0x5eead4)};
-    if (ink == Ink::Amber) return {ColorF(light ? 0xd97706 : 0xf59e0b), ColorF(light ? 0xf59e0b : 0xfcd34d)};
-    return {ColorF(light ? 0xe11d48 : 0xf43f5e), ColorF(light ? 0xf43f5e : 0xfda4af)};
-}
 ComPtr<IWICImagingFactory> imaging() {
     ComPtr<IWICImagingFactory> wic;
     check(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)));
@@ -117,11 +111,10 @@ struct Renderer::State {
     using TextKey = std::tuple<std::wstring, FontKey, float, float>;
     std::map<TextKey, ComPtr<IDWriteTextLayout>> texts;
     std::map<std::pair<int,int>, ComPtr<ID2D1Bitmap>> icons;
-    std::map<std::pair<Ink,bool>, ComPtr<ID2D1LinearGradientBrush>> gradients;
 
     void attach(ID2D1RenderTarget* rt) {
         if (target.Get() == rt && brush && stroke && write && numbers) return;
-        icons.clear(); gradients.clear(); brush.Reset(); stroke.Reset(); factory.Reset();
+        icons.clear(); brush.Reset(); stroke.Reset(); factory.Reset();
         target = rt;
         rt->GetFactory(&factory);
         check(rt->CreateSolidColorBrush(D2D1::ColorF(0xffffff), &brush));
@@ -136,18 +129,6 @@ struct Renderer::State {
             check(numbers->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
         }
         if (!wic) wic = imaging();
-    }
-    ID2D1LinearGradientBrush* gradient(Ink ink, bool light, D2D1_POINT_2F start, D2D1_POINT_2F end, float opacity) {
-        auto& g = gradients[{ink,light}];
-        if (!g) {
-            auto colors = meterColors(ink,light);
-            D2D1_GRADIENT_STOP stops[]{{0,colors.first},{1,colors.second}};
-            ComPtr<ID2D1GradientStopCollection> collection;
-            check(target->CreateGradientStopCollection(stops, 2, &collection));
-            check(target->CreateLinearGradientBrush({start,end},collection.Get(),&g));
-        }
-        g->SetStartPoint(start); g->SetEndPoint(end); g->SetOpacity(opacity);
-        return g.Get();
     }
     void label(const Item& e) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
@@ -207,7 +188,7 @@ struct Renderer::State {
         }
         const auto r = bounds(e.rect);
         if (e.mark == Mark::Codex) {
-            if (!e.rgb) brush->SetColor(color(light ? Ink::DarkInk : Ink::LightInk,light));
+            brush->SetColor(color(Ink::Primary,light));
             auto aa = target->GetAntialiasMode();
             target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
             target->FillOpacityMask(iconBitmap.Get(),brush.Get(),D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&r,nullptr);
@@ -234,6 +215,10 @@ struct Renderer::State {
         };
         if (e.mark == Mark::Close) {
             line(-3,-3,3,3); line(-3,3,3,-3);
+        } else if (e.mark == Mark::Collapse || e.mark == Mark::Expand) {
+            const float rise = e.mark == Mark::Collapse ? 2.4f : -2.4f;
+            line(-4,rise,0,-rise);
+            line(0,-rise,4,rise);
         } else if (e.mark == Mark::Grip) {
             for (int i = -1; i <= 1; ++i) for (float dx : {-2.0f,2.0f})
                 target->FillEllipse({{x+dx,y+static_cast<float>(i)*4},1,1},brush.Get());
@@ -358,10 +343,6 @@ struct Renderer::State {
                 case Mark::Arc: arc(e,light); break;
                 case Mark::Box: target->FillRoundedRectangle(rounded(e.rect,e.radius),brush.Get()); break;
                 case Mark::Shadow: rowShadow(e,light); break;
-                case Mark::Meter:
-                    target->FillRoundedRectangle(rounded(e.rect,e.radius),gradient(e.ink,light,
-                        {e.rect.x,e.rect.y},{e.rect.x+e.rect.w,e.rect.y},e.opacity));
-                    break;
                 case Mark::Codex: case Mark::Claude: case Mark::Antigravity: case Mark::TrayDark: case Mark::TrayLight:
                     icon(e,light); break;
                 default: glyph(e); break;

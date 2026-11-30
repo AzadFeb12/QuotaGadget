@@ -14,34 +14,21 @@ Hit Layout::hit(float x, float y) const {
     return {};
 }
 
-std::optional<Skin> Layout::skinOnDoubleClick(float x, float y, Skin skin, Face face) const {
-    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return {};
-    if (skin == Skin::Card && y >= viewport.y) return {};
+bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
+    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
     const auto action = hit(x, y).action;
-    if (action != Action::Surface && action != Action::Detail) return {};
-    return skin == Skin::Card ? Skin::Radial : Skin::Card;
+    return action == Action::Surface || action == Action::Detail;
 }
 
 namespace {
-std::wstring timeText(int64_t epoch, bool clockOnly) {
-    if (epoch <= 0) return L"";
+std::wstring timeText(int64_t epoch, const wchar_t* format = L"%Y-%m-%d %H:%M:%S") {
+    if (epoch <= 0) return {};
     std::tm local{};
     time_t t = static_cast<time_t>(epoch);
-    if (localtime_s(&local, &t)) return L"";
+    if (localtime_s(&local, &t)) return {};
     wchar_t buf[48]{};
-    std::wcsftime(buf, 48, clockOnly ? L"%H:%M" : L"%Y-%m-%d %H:%M", &local);
+    std::wcsftime(buf, 48, format, &local);
     return buf;
-}
-
-std::wstring countdown(int64_t end, int64_t now) {
-    if (end <= 0) return L"";
-    if (end <= now) return L"Due";
-    int64_t minutes = (end - now - 1) / 60 + 1;
-    if (minutes >= 1440)
-        return std::to_wstring(minutes / 1440) + L"d " + std::to_wstring(minutes / 60 % 24) + L"h";
-    if (minutes >= 60)
-        return std::to_wstring(minutes / 60) + L"h " + std::to_wstring(minutes % 60) + L"m";
-    return std::to_wstring(minutes) + L"m";
 }
 
 std::wstring radialCountdown(int64_t end, int64_t now) {
@@ -61,7 +48,7 @@ int remaining(const Window& w) {
 std::wstring percent(const Window& w) { return std::to_wstring(remaining(w)) + L"%"; }
 std::wstring detail(const Window& w) {
     auto tip = wide(w.name) + L" · " + percent(w) + L" remaining";
-    if (auto reset = timeText(w.reset, false); !reset.empty()) tip += L"\nResets " + reset;
+    if (auto reset = timeText(w.reset); !reset.empty()) tip += L" · Resets " + reset + L" (local)";
     return tip;
 }
 std::wstring period(std::string_view name) {
@@ -80,13 +67,41 @@ std::wstring title(const Row& row) {
 }
 std::wstring accountTip(const Row& row) {
     auto tip = title(row);
-    for (const auto& w : row.quota.windows) tip += L"\n" + detail(w);
-    if (!row.quota.error.empty()) tip += L"\n" + wide(row.quota.error);
+    const auto& quota = row.quota;
+    if (!quota.tier.empty()) tip += L" · " + wide(quota.tier);
+    if (row.account.provider == Provider::Codex && quota.resets >= 0) {
+        tip += L"\n" + std::to_wstring(quota.resets) +
+            (quota.resets == 1 ? L" saved reset" : L" saved resets");
+        const wchar_t* separator = L" · exp. ";
+        for (const auto expiry : quota.expiries) {
+            auto date = timeText(expiry, L"%b %#d");
+            if (date.empty()) continue;
+            tip += separator + date;
+            separator = L", ";
+        }
+    }
+    for (const auto& w : quota.windows) tip += L"\n" + detail(w);
+    if (!quota.error.empty()) tip += L"\n" + wide(quota.error);
     return tip;
 }
-bool poolWindow(const Window& w) {
-    return w.name == "Gemini 5h" || w.name == "Gemini Week" ||
-        w.name == "Claude/GPT 5h" || w.name == "Claude/GPT Week";
+
+struct PrimaryWindows {
+    const Window* five{};
+    const Window* week{};
+    const Window* other{};
+    const Window* single() const { return five ? five : week ? week : other; }
+};
+
+PrimaryWindows primaryWindows(const Row& row) {
+    PrimaryWindows result;
+    for (const auto& window : row.quota.windows) {
+        if (row.account.provider == Provider::Antigravity && !window.name.starts_with("Gemini")) continue;
+        if (window.name.ends_with("5h")) result.five = &window;
+        else if (window.name.ends_with("Week") || window.name.ends_with("Wk") ||
+                 window.name.ends_with("Weekly")) result.week = &window;
+        else if (!result.other) result.other = &window;
+    }
+    return result;
 }
 
 struct Builder {
@@ -94,11 +109,10 @@ struct Builder {
     const View& v;
     Layout out;
     bool clipped = false;
-    float opacity = 1;
     explicit Builder(const Config& config, const View& view) : cfg(config), v(view) { out.light = v.light; }
     Item& add(Mark mark, Rect r, Ink ink = Ink::Primary, float radius = 0) {
         auto& e = out.items.emplace_back();
-        e.mark = mark; e.rect = r; e.ink = ink; e.radius = radius; e.opacity = opacity; e.clipped = clipped;
+        e.mark = mark; e.rect = r; e.ink = ink; e.radius = radius; e.clipped = clipped;
         return e;
     }
     void box(Rect r, Ink ink, float radius = 0) { add(Mark::Box, r, ink, radius); }
@@ -113,7 +127,7 @@ struct Builder {
             const auto& quota = cfg.rows[static_cast<size_t>(i)].quota;
             if (!quota.windows.empty() && stale(quota, v.now)) {
                 tip += L"\nCached quota";
-                if (quota.fetched > 0) tip += L" · " + timeText(quota.fetched, false);
+                if (quota.fetched > 0) tip += L" · " + timeText(quota.fetched);
             }
         }
         out.regions.push_back({r, {action, i, std::move(tip)}, clipped});
@@ -126,103 +140,6 @@ struct Builder {
         box(r, Ink::Tonal, r.h / 2);
         text(r, std::move(name), 10.5f, ink, true, Align::Center);
     }
-    void track(Rect r, const Window& w) {
-        box(r, Ink::Track, 2.5f);
-        const int left = remaining(w);
-        if (left) {
-            r.w *= static_cast<float>(left) / 100;
-            add(Mark::Meter, r, left >= 50 ? Ink::Mint : left >= 20 ? Ink::Amber : Ink::Coral, 2.5f);
-        }
-    }
-    void cardHeader() {
-        text({15, 10, 60, 27}, L"Quota", 20, Ink::Primary, true);
-        int64_t latest = 0;
-        for (const auto& row : cfg.rows) latest = std::max(latest, row.quota.fetched);
-        text({80, 12, 65, 24}, timeText(latest, true), 11, Ink::SecondaryText);
-        control({219, 12, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
-        control({247, 12, 24, 24}, Mark::Gear, Action::Settings, L"Settings");
-    }
-    void regularMeter(const Window& w, float y, int i) {
-        const std::wstring label = period(w.name);
-        const bool longName = label.size() > 3;
-        const float x = longName ? 80.0f : 48.0f;
-        text({26, y, x - 30, 21}, label, 10.5f, Ink::SecondaryText, true);
-        track({x, y + 9, 162 - x, 5}, w);
-        text({164, y, 37, 21}, percent(w), 12, Ink::Primary, true, Align::Right);
-        text({203, y, 57, 21}, countdown(w.reset, v.now), 10.5f, Ink::SecondaryText, false, Align::Right);
-        region({24, y, 238, 22}, Action::Detail, detail(w), i);
-    }
-    void pools(const Quota& q, float y, int i) {
-        for (int col = 0; col < 2; ++col) {
-            const float x = col ? 151.0f : 26.0f;
-            const std::string pool = col ? "Claude/GPT" : "Gemini";
-            text({x, y, 108, 18}, wide(pool), 11, Ink::Primary, true);
-            float cy = y + 20;
-            for (const auto* name : {"5h", "Week"}) {
-                const std::string key = pool + " " + name;
-                auto it = std::find_if(q.windows.begin(), q.windows.end(), [&](const Window& w){ return w.name == key; });
-                text({x, cy, 20, 16}, period(name), 10, Ink::SecondaryText);
-                if (it != q.windows.end()) {
-                    text({x + 20, cy, 56, 16}, countdown(it->reset, v.now), 10, Ink::SecondaryText);
-                    text({x + 70, cy, 39, 16}, percent(*it), 11.5f, Ink::Primary, true, Align::Right);
-                    track({x, cy + 18, 109, 5}, *it);
-                    region({x, cy, 109, 26}, Action::Detail, detail(*it), i);
-                } else {
-                    text({x + 70, cy, 39, 16}, L"—", 11, Ink::SecondaryText, false, Align::Right);
-                    box({x, cy + 18, 109, 5}, Ink::Track, 2.5f);
-                }
-                cy += 30;
-            }
-        }
-        box({142.5f, y + 3, 1, 69}, Ink::Divider);
-    }
-    float card(int i, float top) {
-        const auto& row = cfg.rows[static_cast<size_t>(i)];
-        const auto& q = row.quota;
-        const bool pooled = row.account.provider == Provider::Antigravity &&
-            std::any_of(q.windows.begin(), q.windows.end(), poolWindow);
-        const size_t standard = static_cast<size_t>(std::count_if(q.windows.begin(), q.windows.end(),
-            [&](const Window& w) { return !pooled || !poolWindow(w); }));
-        const bool cached = !q.windows.empty() && stale(q, v.now);
-        const bool showStatus = q.windows.empty() || !q.error.empty() || cached;
-        const float height = 42 + (pooled ? 79.0f : 0.0f) + static_cast<float>(standard) * 22 +
-            (showStatus ? 18.0f : 0.0f);
-        add(providerMark(row.account.provider), {26, top + 10, 16, 16});
-        region({15, top, 256, 34}, Action::Detail, title(row), i);
-        float right = 261;
-        if (row.account.provider == Provider::Codex && q.resets >= 0) {
-            auto count = std::to_wstring(q.resets);
-            float width = 23 + static_cast<float>(count.size()) * 7;
-            Rect r{right - width, top + 9, width, 18};
-            chip(r, L"↺ " + count);
-            auto tip = count + (q.resets == 1 ? L" saved reset" : L" saved resets");
-            for (auto expiry : q.expiries) tip += L"\nExpires " + timeText(expiry, false);
-            region(r, Action::Detail, tip, i);
-            right -= width + 4;
-        }
-        if (!q.tier.empty()) {
-            auto tier = wide(q.tier);
-            const float width = std::min(94.0f, 15.0f + 6.0f * static_cast<float>(tier.size()));
-            chip({right - width, top + 9, width, 18}, tier);
-            right -= width + 5;
-        }
-        text({49, top + 6, right - 49, 23}, wide(shortLabel(cfg.rows, static_cast<size_t>(i))), 13, Ink::Primary, true);
-        float y = top + 33;
-        if (showStatus) {
-            auto status = wide(q.error);
-            if (cached) status = status.empty() ? L"Cached quota" : L"Cached · " + status;
-            text({26, y, 232, 18}, status.empty() ? L"Waiting for quota" : status, 11, Ink::SecondaryText);
-            y += 18;
-        }
-        if (cached) opacity *= .72f;
-        if (pooled) { pools(q, y, i); y += 79; }
-        for (const auto& w : q.windows) if (!pooled || !poolWindow(w)) {
-            regularMeter(w, y, i);
-            y += 22;
-        }
-        opacity = 1;
-        return top + height;
-    }
     void vertical(float clipTop, float contentHeight) {
         out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
         out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
@@ -232,86 +149,68 @@ struct Builder {
         for (auto& r : out.regions) if (r.clipped) r.rect.y -= out.scroll;
         for (auto& c : out.cards) c.y -= out.scroll;
     }
-    void cardView() {
-        cardHeader();
-        clipped = true;
-        float y = 47;
-        for (size_t i = 0; i < cfg.rows.size(); ++i) {
-            if (i > 0) {
-                box({22, y + 6, 242, 1}, Ink::Divider);
-                y += 13;
-            }
-            y = card(static_cast<int>(i), y);
-        }
-        if (cfg.rows.empty()) {
-            text({26,y,238,43}, L"Add an account in Settings", 12, Ink::SecondaryText);
-            y += 43;
-        }
-        vertical(44, y + 14);
-    }
-    void radialValue(const Window& w, std::wstring label, float y) {
-        text({146,y,29,19}, std::move(label), 11, Ink::SecondaryText).mono = true;
-        auto& pct = text({177,y,34,19}, percent(w), 12, Ink::Primary, true, Align::Right);
+    void quotaPercent(Rect r, const Window& w, Align align, float size = 12) {
+        auto& pct = text(r, percent(w), size, Ink::Primary, true, align);
         pct.mono = true;
         pct.rgb = quotaGradient(v.light, static_cast<float>(remaining(w)) / 100);
-        text({215,y,42,19}, radialCountdown(w.reset, v.now), 11, Ink::SecondaryText, false, Align::Right).mono = true;
     }
-    void radialMetric(const Window& w, std::wstring label, Rect gauge, float y, float start, float sweep) {
-        auto& arc = add(Mark::Arc, gauge);
-        arc.radius = 17; arc.size = 3.8f; arc.angle = start; arc.sweep = sweep;
-        arc.fraction = std::isfinite(w.used) ? static_cast<float>(std::clamp(100.0 - w.used, 0.0, 100.0) / 100) : 0;
-        radialValue(w, std::move(label), y);
+    void radialValue(const Window& w, std::wstring label, float x, float y) {
+        text({x,y,21,19}, std::move(label), 11, Ink::SecondaryText).mono = true;
+        quotaPercent({99,y,31,19}, w, Align::Right);
+        text({132,y,36,19}, radialCountdown(w.reset, v.now), 11, Ink::SecondaryText, false, Align::Right).mono = true;
     }
-    void radial() {
+    void gaugeIcon(Provider provider, const PrimaryWindows& windows, Rect gauge, float stroke, float icon) {
+        auto arc = [&](const Window& w, float start, float sweep) {
+            auto& item = add(Mark::Arc, gauge);
+            item.radius = (gauge.w - stroke) / 2;
+            item.size = stroke;
+            item.angle = start;
+            item.sweep = sweep;
+            item.fraction = std::isfinite(w.used) ? static_cast<float>(std::clamp(100.0 - w.used, 0.0, 100.0) / 100) : 0;
+        };
+        if (windows.five && windows.week) {
+            arc(*windows.five, -168, 156);
+            arc(*windows.week, 168, -156);
+        } else if (const auto* single = windows.single()) {
+            arc(*single, -212, 244);
+        }
+        const float inset = (gauge.w - icon) / 2;
+        add(providerMark(provider), {gauge.x+inset,gauge.y+inset,icon,icon});
+    }
+    void normal() {
+        out.width = 180;
         clipped = true;
-        float y = 13;
+        float y = 27;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
             if (i > 0) {
-                box({16,y+7,241,1}, Ink::Divider);
-                y += 15;
+                box({13,y+5,154,1}, Ink::Divider);
+                y += 11;
             }
             const auto& row = cfg.rows[i];
             const bool ag = row.account.provider == Provider::Antigravity;
-            const Window *five = nullptr, *week = nullptr, *other = nullptr;
-            for (const auto& w : row.quota.windows) {
-                if (ag && !w.name.starts_with("Gemini")) continue;
-                if (w.name.ends_with("5h")) five = &w;
-                else if (w.name.ends_with("Week") || w.name.ends_with("Wk") || w.name.ends_with("Weekly")) week = &w;
-                else if (!other) other = &w;
-            }
+            const auto windows = primaryWindows(row);
             const float top = y;
-            const bool hasPrimary = five || week || other;
-            text({65,y,ag ? 106.0f : 76.0f,20}, wide(shortLabel(cfg.rows,i)), 12, Ink::Primary, true);
-            if (!row.quota.tier.empty())
-                chip({ag ? 176.0f : 65.0f,y+(ag ? 1.0f : 21.0f),ag ? 81.0f : 76.0f,17},
-                    wide(row.quota.tier), Ink::SecondaryText);
-            if (ag) {
-                y += 22;
-                if (hasPrimary) text({65,y,77,19}, L"Gemini", 11, Ink::SecondaryText, true);
-            }
-            Rect gauge{15,y,38,38};
-            if (five && week) {
-                radialMetric(*five, L"5h", gauge, y, -168, 156);
-                radialMetric(*week, L"Wk", gauge, y+19, 168, -156);
-            } else if (five || week || other) {
-                radialMetric(*(five ? five : week ? week : other), five ? L"5h" : week ? L"Wk" : L"",
-                             gauge, y+9.5f, -212, 244);
+            gaugeIcon(row.account.provider, windows, {13,y,38,38}, 4, 16);
+            if (windows.five && windows.week) {
+                radialValue(*windows.five, L"5h", 62, y);
+                radialValue(*windows.week, L"Wk", 62, y+19);
+            } else if (const auto* single = windows.single()) {
+                radialValue(*single, windows.five ? L"5h" : windows.week ? L"Wk" : period(single->name), 62, y+9.5f);
             } else {
-                auto status = wide(row.quota.error);
-                if (status.empty()) status = ag && !row.quota.windows.empty() ? L"Gemini unavailable" :
-                    row.quota.fetched ? L"Quota unavailable" : L"Loading…";
-                text({ag ? 65.0f : 146.0f,y,ag ? 192.0f : 111.0f,38},
-                     std::move(status), 11, Ink::SecondaryText);
+                std::wstring status;
+                if (ag && !row.quota.windows.empty()) status = L"Gemini unavailable";
+                else if (row.quota.fetched || !row.quota.error.empty()) status = L"Quota unavailable";
+                else status = L"Loading…";
+                text({62,y,106,38}, std::move(status), 11, Ink::SecondaryText);
             }
-            add(providerMark(row.account.provider), {gauge.x+11,gauge.y+11,16,16});
             y += 38;
             if (ag) {
                 bool first = true;
                 for (const auto& w : row.quota.windows) {
                     if (!w.name.starts_with("Claude/GPT")) continue;
-                    if (first) text({65,y,77,19}, L"Claude/GPT", 11, Ink::SecondaryText, true);
-                    auto space = w.name.find(' ');
-                    radialValue(w, space != w.name.npos ? period(w.name.substr(space+1)) : L"", y);
+                    if (first) text({15,y,64,19}, L"Claude/GPT", 11, Ink::SecondaryText, true);
+                    const auto space = w.name.find(' ');
+                    radialValue(w, space != w.name.npos ? period(w.name.substr(space+1)) : L"", 79, y);
                     first = false;
                     y += 19;
                 }
@@ -319,15 +218,43 @@ struct Builder {
             region({0,top,out.width,y-top}, Action::Detail, accountTip(row), static_cast<int>(i));
         }
         if (cfg.rows.empty()) {
-            text({16,y,241,38}, L"Add an account in Settings", 12, Ink::SecondaryText);
-            y += 38;
+            text({13,y,154,28}, L"Add an account in Settings", 12, Ink::SecondaryText);
+            y += 28;
         }
-        vertical(4, y + 9);
+        vertical(25, y + 11);
         clipped = false;
         if (v.hovered) {
-            control({260,6,20,21}, Mark::Refresh, Action::Refresh, L"Refresh");
-            control({260,27,20,21}, Mark::Gear, Action::Settings, L"Settings");
+            control({102,4,22,21}, Mark::Refresh, Action::Refresh, L"Refresh");
+            control({124,4,22,21}, Mark::Collapse, Action::ToggleCompact, L"Compact");
+            control({146,4,22,21}, Mark::Gear, Action::Settings, L"Settings");
         }
+    }
+    void compact() {
+        constexpr float pitch = 67;
+        const float content = cfg.rows.empty() ? 80.0f : pitch * static_cast<float>(cfg.rows.size());
+        out.width = std::min(content + 34, std::max(101.0f, v.maxWidth));
+        out.height = 42;
+        out.cornerRadius = out.height / 2;
+        out.viewport = {9,0,out.width-34,out.height};
+        out.maxScroll = content - out.viewport.w;
+        out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
+        clipped = true;
+        float x = 9 - out.scroll;
+        for (size_t i = 0; i < cfg.rows.size() && x < out.width-25; ++i, x += pitch) {
+            if (x + pitch <= out.viewport.x) continue;
+            const auto& row = cfg.rows[i];
+            const auto windows = primaryWindows(row);
+            gaugeIcon(row.account.provider, windows, {x,8,26,26}, 2.8f, 13);
+            const Rect value{x+31,0,34,out.height};
+            if (const auto* primary = windows.week ? windows.week : windows.single())
+                quotaPercent(value, *primary, Align::Left, 13);
+            else
+                text(value, L"—", 12, Ink::SecondaryText);
+            region({x,0,pitch,out.height}, Action::Detail, accountTip(row), static_cast<int>(i));
+        }
+        if (cfg.rows.empty()) text({x,0,80,out.height}, L"No accounts", 11, Ink::SecondaryText);
+        clipped = false;
+        control({out.width-25,0,22,out.height}, Mark::Expand, Action::ToggleCompact, L"Expand");
     }
     void section(float y, const wchar_t* label) { text({16, y, 244, 22}, label, 13, Ink::Primary, true); }
     void accountRow(int i, bool lifted) {
@@ -410,11 +337,9 @@ struct Builder {
             region({16,cy,254,34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
             box({25,cy + 33,235,1}, Ink::Divider);
         }
-        segments(y+68, L"Skin", {L"Card",L"Radial"},
-                 {Action::SkinCard,Action::SkinRadial}, static_cast<size_t>(cfg.skin));
-        segments(y+102, L"Theme", {L"Auto",L"Dark",L"Light"},
+        segments(y+68, L"Theme", {L"Auto",L"Dark",L"Light"},
                  {Action::ThemeAuto,Action::ThemeDark,Action::ThemeLight}, cfg.theme == "light" ? 2 : cfg.theme == "dark" ? 1 : 0);
-        y += 144;
+        y += 110;
         Rect hide{17,y,89,24}, quit{218,y,50,24};
         text(hide, L"Hide to tray", 11, Ink::SecondaryText); region(hide, Action::Hide);
         text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right); region(quit, Action::Quit);
@@ -426,9 +351,7 @@ struct Builder {
 Layout makeLayout(const Config& config, const View& view) {
     Builder b(config, view);
     if (view.face == Face::Settings) b.settings();
-    else switch (config.skin) {
-    case Skin::Card: b.cardView(); break;
-    case Skin::Radial: b.radial(); break;
-    }
+    else if (config.compact) b.compact();
+    else b.normal();
     return std::move(b.out);
 }

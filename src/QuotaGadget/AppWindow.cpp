@@ -98,7 +98,10 @@ class Gadget {
         RECT r{}; GetWindowRect(hwnd,&r);
         MONITORINFO info{sizeof(info),{},{},0};
         bool monitor=GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info)!=FALSE;
-        if (monitor) view.maxHeight=dips(info.rcWork.bottom-info.rcWork.top)-8;
+        if (monitor) {
+            view.maxHeight=dips(info.rcWork.bottom-info.rcWork.top)-8;
+            view.maxWidth=dips(info.rcWork.right-info.rcWork.left)-8;
+        }
         view.now=nowSeconds();
         layout=makeLayout(config,view); view.scroll=layout.scroll;
         int w=pixels(layout.width),h=pixels(layout.height);
@@ -310,19 +313,17 @@ class Gadget {
         SendMessageW(tooltip,TTM_TRACKPOSITION,0,MAKELPARAM(p.x,p.y));
         SendMessageW(tooltip,TTM_TRACKACTIVATE,TRUE,reinterpret_cast<LPARAM>(&tool));
     }
-    void selectSkin(Skin skin) {
-        const auto previous=config.skin;
-        config.skin=skin;
-        if (!save()) config.skin=previous;
-    }
     void activate(Hit button) {
         clearTip();
         const auto previousFace=view.face;
-        const auto previousSkin=config.skin;
+        const bool previousCompact=config.compact;
         switch (button.action) {
         case Action::Refresh: refresh(true); return;
-        case Action::SkinCard: selectSkin(Skin::Card); break;
-        case Action::SkinRadial: selectSkin(Skin::Radial); break;
+        case Action::ToggleCompact:
+            config.compact=!config.compact;
+            if (save()) view.scroll=0;
+            else config.compact=previousCompact;
+            break;
         case Action::Settings: view.face=Face::Settings; view.scroll=0; break;
         case Action::Done: stopReorder(); view.face=Face::Gadget; view.scroll=0; break;
         case Action::Remove:
@@ -359,9 +360,12 @@ class Gadget {
         case Action::Quit: close(); return;
         default: return;
         }
-        arrange(view.face!=previousFace || config.skin!=previousSkin); updateTray();
+        arrange(view.face!=previousFace || config.compact!=previousCompact); updateTray();
     }
-    static bool movable(Action action) { return action==Action::Surface || action==Action::Detail; }
+    bool showsHoverControls() const { return view.face==Face::Gadget && !config.compact; }
+    bool movable(Action action) const {
+        return view.face==Face::Gadget || action==Action::Surface;
+    }
     void moveRow(float clientY) {
         if (layout.cards.empty()) return;
         auto now=GetTickCount64();
@@ -372,7 +376,7 @@ class Gadget {
         if (!captured) {
             if (!view.hovered) {
                 view.hovered=true;
-                if (view.face==Face::Gadget && config.skin==Skin::Radial) arrange();
+                if (showsHoverControls()) arrange();
             }
             if (!tip.empty() && hit(lp).tip!=tip) clearTip();
             if (tip.empty()) {
@@ -394,6 +398,8 @@ class Gadget {
     void mouseUp(LPARAM lp) {
         if (!captured) return;
         Hit released=hit(lp);
+        if (!Rect{0,0,layout.width,layout.height}.contains(dips(GET_X_LPARAM(lp)),dips(GET_Y_LPARAM(lp))))
+            view.hovered=false;
         const bool savePosition=moved && movable(pressed.action);
         if (view.reorder.dragging()) {
             view.reorder.move(dips(GET_Y_LPARAM(lp))-layout.cards.front().y,grabOffset,GetTickCount64());
@@ -455,8 +461,13 @@ class Gadget {
             SetWindowPos(hwnd,nullptr,suggested->left,suggested->top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
             arrange(); updateTray(); return 0;
         }
+        case WM_MOUSEHWHEEL:
+            if (view.face!=Face::Gadget || !config.compact) return 0;
+            [[fallthrough]];
         case WM_MOUSEWHEEL: {
-            view.scroll=std::clamp(view.scroll-36.0f*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA,0.0f,layout.maxScroll);
+            clearTip();
+            const float direction=msg==WM_MOUSEHWHEEL?1.0f:-1.0f;
+            view.scroll=std::clamp(view.scroll+direction*36.0f*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA,0.0f,layout.maxScroll);
             arrange();
             if (view.reorder.dragging()) {
                 POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ScreenToClient(hwnd,&p);
@@ -466,6 +477,10 @@ class Gadget {
         }
         case WM_LBUTTONDOWN:
             clearTip();
+            if (!view.hovered && showsHoverControls()) {
+                view.hovered=true;
+                arrange();
+            }
             pressed=hit(lp); captured=true; moved=false;
             if (pressed.action==Action::Account && pressed.index>=0)
                 grabOffset=dips(GET_Y_LPARAM(lp))-layout.cards.at(pressed.index).y-view.reorder.offset(pressed.index);
@@ -474,15 +489,15 @@ class Gadget {
         case WM_MOUSEMOVE: mouseMove(lp); return 0;
         case WM_MOUSEHOVER: hover(lp); return 0;
         case WM_MOUSELEAVE:
-            clearTip(); view.hovered=false;
-            if (view.face==Face::Gadget && config.skin==Skin::Radial) arrange();
+            clearTip();
+            if (captured) return 0;
+            view.hovered=false;
+            if (showsHoverControls()) arrange();
             return 0;
         case WM_LBUTTONUP: mouseUp(lp); return 0;
         case WM_LBUTTONDBLCLK:
-            if (auto skin=layout.skinOnDoubleClick(dips(GET_X_LPARAM(lp)),dips(GET_Y_LPARAM(lp)),config.skin,view.face)) {
-                view.scroll=0;
-                activate({*skin==Skin::Card ? Action::SkinCard : Action::SkinRadial,-1,{}});
-            }
+            if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)),dips(GET_Y_LPARAM(lp)),view.face))
+                activate({Action::ToggleCompact,-1,{}});
             return 0;
         case WM_CAPTURECHANGED: if (captured) {cancelDrag(); arrange();} return 0;
         case WM_KEYDOWN:
@@ -606,12 +621,11 @@ int renderPreviews(const fs::path& directory) {
             view.light = light;
             const std::wstring prefix = light ? L"light-" : L"dark-";
             view.face=Face::Gadget;
-            for (auto skin : {Skin::Card,Skin::Radial}) {
-                config.skin=skin;
-                auto name = prefix + (skin==Skin::Card ? L"card.png" : L"radial.png");
+            for (bool compact : {false,true}) {
+                config.compact=compact;
+                auto name = prefix + (compact ? L"compact.png" : L"radial.png");
                 savePreviewPng(renderer,makeLayout(config,view),directory/name);
             }
-            config.skin=Skin::Card;
             config.theme=light?"light":"dark";
             view.face=Face::Settings;
             savePreviewPng(renderer,makeLayout(config,view),directory/(prefix+L"settings.png"));

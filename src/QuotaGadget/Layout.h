@@ -3,16 +3,16 @@
 #include "Reorder.h"
 
 enum class Face { Gadget, Settings };
-enum class Action { Surface, Refresh, Settings, Done, Account, Detail, Remove,
+enum class Action { Surface, Refresh, Settings, ToggleCompact, Done, Account, Detail, Remove,
     AddCodex, AddClaude, AddAntigravity, Cancel, AlwaysOnTop, StartWithWindows,
-    SkinCard, SkinRadial, ThemeAuto, ThemeDark, ThemeLight, Hide, Quit };
+    ThemeAuto, ThemeDark, ThemeLight, Hide, Quit };
 
 struct View {
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
     std::wstring status;
     Reorder reorder;
-    float spin = 0, scroll = 0, maxHeight = 960;
+    float spin = 0, scroll = 0, maxHeight = 960, maxWidth = 1920;
     int64_t now = 0;
 };
 struct Rect {
@@ -25,9 +25,9 @@ struct Hit {
     std::wstring tip;
 };
 enum class Ink { Glass, Primary, Secondary, SecondaryText, Track, Divider, Elevated, Accent, Tonal,
-    Mint, Amber, Coral, White, DarkTaskbar, LightTaskbar, DarkInk, LightInk };
-enum class Mark { Box, Shadow, Text, Meter, Codex, Claude, Antigravity, Refresh,
-    Gear, Close, Grip, TrayDark, TrayLight, Arc };
+    White, DarkTaskbar, LightTaskbar, DarkInk, LightInk };
+enum class Mark { Box, Shadow, Text, Codex, Claude, Antigravity, Refresh,
+    Gear, Collapse, Expand, Close, Grip, TrayDark, TrayLight, Arc };
 enum class Align { Left, Center, Right };
 struct Item {
     Mark mark{};
@@ -51,6 +51,6 @@ struct Layout {
     std::vector<Region> regions;
     std::vector<Rect> cards;
     Hit hit(float x, float y) const;
-    std::optional<Skin> skinOnDoubleClick(float x, float y, Skin skin, Face face) const;
+    bool togglesOnDoubleClick(float x, float y, Face face) const;
 };
 Layout makeLayout(const Config&, const View&);

@@ -80,13 +80,13 @@ void configRoundTrip() {
     writeAtomic(f.config,legacy.dump());
     Config c=loadConfig(f.config);
     check(c.theme=="auto" && c.alwaysOnTop && !c.hidden && c.left==-28.25 && !c.top,"legacy defaults");
-    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.skin=Skin::Radial;
+    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.compact=true;
     saveConfig(f.config,c);
     auto saved=Json::parse(readFile(f.config));
     check(saved["future"].dump()==legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
         saved["lastCliUpdateUtc"].value==legacy["lastCliUpdateUtc"].value,"preserve unknown settings");
     check(saved["accounts"].items[1]["futureId"].text()=="keep" && loadConfig(f.config).rows[0].account.provider==Provider::Antigravity,"nested data follows reordered account");
-    check(loadConfig(f.config).skin==Skin::Radial && loadConfig(f.config).theme=="light","saved view preferences");
+    check(loadConfig(f.config).compact && loadConfig(f.config).theme=="light","saved view preferences");
     for (auto theme : {"auto","dark","light","unknown"}) {
         saved.set("theme",Json::str(theme));
         writeAtomic(f.config,saved.dump());
@@ -94,32 +94,36 @@ void configRoundTrip() {
         check(config.theme==(std::string_view(theme)=="unknown" ? "auto" : theme),"persist and normalize theme choices");
     }
 }
-void skinCompatibility() {
+void compactCompatibility() {
     Fixture f;
-    struct Example { const char* document; Skin skin; const char* serialized; };
+    struct Example { const char* document; bool compact; };
     for (const auto& example : {
-        Example{R"({})",Skin::Card,"card"},
-        Example{R"({"collapsed":true})",Skin::Card,"card"},
-        Example{R"({"skin":null,"collapsed":true})",Skin::Card,"card"},
-        Example{R"({"skin":"card","collapsed":true})",Skin::Card,"card"},
-        Example{R"({"skin":"radial","collapsed":true})",Skin::Card,"card"},
-        Example{R"({"skin":"radial","collapsed":false})",Skin::Radial,"radial"},
-        Example{R"({"skin":"pill","collapsed":false})",Skin::Card,"card"},
-        Example{R"({"skin":"unknown","collapsed":true})",Skin::Card,"card"}}) {
+        Example{R"({})",false},
+        Example{R"({"collapsed":true})",true},
+        Example{R"({"skin":"card","collapsed":true})",true},
+        Example{R"({"skin":"radial","collapsed":true})",true},
+        Example{R"({"skin":"radial","collapsed":false})",false},
+        Example{R"({"skin":"radial"})",false},
+        Example{R"({"skin":null,"collapsed":true})",true},
+        Example{R"({"skin":{"future":["keep"]},"collapsed":"true"})",false}}) {
         auto fixture=Json::parse(example.document);
         fixture.set("future",Json::parse(R"({"layout":["keep",42]})"));
         fixture.set("accounts",Json::parse(R"([{"provider":"antigravity","profileDir":"","futureId":"keep"}])"));
         writeAtomic(f.config,fixture.dump());
         Config c=loadConfig(f.config);
-        check(c.skin==example.skin && c.rows.size()==1 && c.rows.front().account.provider==Provider::Antigravity,
-              "load the expected skin and account from legacy and explicit settings");
+        check(c.compact==example.compact && c.rows.size()==1 && c.rows.front().account.provider==Provider::Antigravity,
+              "load the mode and account independently of the legacy skin value");
         saveConfig(f.config,c);
         const auto saved=Json::parse(readFile(f.config));
-        check(saved["skin"].text()==example.serialized && saved["collapsed"].kind==Json::Null,
-              "save only an active skin and clear the legacy flag");
-        check(saved["future"].dump()==fixture["future"].dump() && saved["accounts"].dump()==fixture["accounts"].dump(),
-              "skin save preserves accounts and unknown settings");
-        check(loadConfig(f.config).skin==example.skin,"reload the saved skin");
+        check(saved["collapsed"].kind==Json::Boolean && saved["collapsed"].flag()==example.compact,
+              "save the compact preference as a collapsed boolean");
+        const auto hasLegacyKey=[](const Json& json) {
+            return std::any_of(json.fields.begin(),json.fields.end(),[](const auto& field) {return field.first=="skin";});
+        };
+        check(hasLegacyKey(saved)==hasLegacyKey(fixture) && saved["skin"].dump()==fixture["skin"].dump() &&
+            saved["future"].dump()==fixture["future"].dump() && saved["accounts"].dump()==fixture["accounts"].dump(),
+              "mode save preserves accounts and unknown fields without creating a legacy key");
+        check(loadConfig(f.config).compact==example.compact,"reload the saved mode");
     }
 }
 void windowChrome() {
@@ -227,7 +231,7 @@ int main() {
     struct Case {const char* name; void (*run)();};
     const Case cases[]={{"JSON round trip",jsonRoundTrip},{"malformed JSON",invalidJson},{"settings compatibility",configRoundTrip},
         {"profile validation",invalidProfile},{"cache compatibility",cacheCompatibility},{"atomic persistence",atomicWrite},
-        {"display data",timestampsAndLabels},{"theme preference",themePreference},{"skin compatibility",skinCompatibility},
+        {"display data",timestampsAndLabels},{"theme preference",themePreference},{"compact compatibility",compactCompatibility},
         {"layout and hit testing",layoutTests},{"frameless DWM popup",windowChrome},
         {"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
         {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},

@@ -46,7 +46,7 @@ void renderedInkContrast(bool light) {
             D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 192, 192), &target)),
         "create offscreen 192-DPI contrast target");
-    Config config; config.skin=Skin::Radial;
+    Config config;
     View view; view.light=light;
     auto layout = makeLayout(config, view);
     require(textItem(layout, L"Add an account in Settings").ink == Ink::SecondaryText, "empty label uses secondary ink");
@@ -65,23 +65,18 @@ void renderedInkContrast(bool light) {
         return bgra;
     };
     config.rows={{{Provider::Codex,{}},{}},{{Provider::Claude,{}},{}},{{Provider::Antigravity,{}},{}}};
-    for (Skin skin : {Skin::Card,Skin::Radial}) {
-        config.skin=skin;
-        const auto gadget=makeLayout(config,view);
-        require(gadget.cards.empty() && std::none_of(gadget.regions.begin(),gadget.regions.end(),
-            [](const Region& region) { return region.hit.action==Action::Account; }),
-            "all gadget skins leave account reordering to Settings");
-    }
-    constexpr std::array<std::pair<Face,Skin>,3> surfaces{{
-        {Face::Gadget,Skin::Card}, {Face::Gadget,Skin::Radial},
-        {Face::Settings,Skin::Card}
-    }};
-    for (const auto& [face,skin] : surfaces) {
-        config.skin=skin;
+    constexpr std::array surfaces{
+        std::pair{Face::Gadget,false}, std::pair{Face::Gadget,true}, std::pair{Face::Settings,false}
+    };
+    for (const auto& [face,compact] : surfaces) {
+        config.compact=compact;
         view.face=face;
         view.maxHeight=400;
         const auto surface=makeLayout(config,view);
-        require(surface.width==286,"Card, Radial and Settings share a 286 DIP width");
+        if (face==Face::Gadget)
+            require(surface.cards.empty() && std::none_of(surface.regions.begin(),surface.regions.end(),
+                [](const Region& region) { return region.hit.action==Action::Account; }),
+                "both gadget modes leave account reordering to Settings");
         const int right=static_cast<int>(surface.width*2)-1, bottom=static_cast<int>(surface.height*2)-1;
         target->BeginDraw();
         target->Clear(D2D1::ColorF(0,0.f));
@@ -114,7 +109,6 @@ void renderedInkContrast(bool light) {
 void radialLayoutTests() {
     const int64_t now=1000;
     Config cfg;
-    cfg.skin=Skin::Radial;
     cfg.rows={
         {{Provider::Claude,{}},{}}, {{Provider::Codex,{}},{}},
         {{Provider::Antigravity,{}},{}}, {{Provider::Codex,{}},{}}
@@ -128,14 +122,14 @@ void radialLayoutTests() {
     cfg.rows[3].quota.windows={{"5h",100,now+30}};
     View view; view.now=now;
     const auto layout=makeLayout(cfg,view);
-    require(layout.width==286 && layout.cornerRadius==16 && layout.cards.empty(),
-        "Radial shares Card width and keeps reorder in Settings");
+    require(layout.width==180 && layout.cornerRadius==16 && layout.cards.empty(),
+        "the normal stack has a narrow frameless surface");
     std::vector<Item> arcs,icons,dividers;
     for (const auto& e : layout.items) {
         if (e.mark==Mark::Arc) arcs.push_back(e);
         if (e.mark==Mark::Claude || e.mark==Mark::Codex || e.mark==Mark::Antigravity) icons.push_back(e);
         if (e.ink==Ink::Divider) dividers.push_back(e);
-        require(e.mark!=Mark::Gear && e.mark!=Mark::Refresh,"radial at rest is chrome-free");
+        require(e.mark!=Mark::Gear && e.mark!=Mark::Refresh && e.mark!=Mark::Collapse,"radial at rest is chrome-free");
     }
     require(icons.size()==4 && icons[0].mark==Mark::Claude && icons[1].mark==Mark::Codex &&
         icons[2].mark==Mark::Antigravity && icons[3].mark==Mark::Codex,"every configured provider appears in order");
@@ -144,7 +138,7 @@ void radialLayoutTests() {
     for (size_t i=0;i<arcs.size();++i) {
         const auto& arc=arcs[i];
         const auto& icon=icons[i<=1 ? 0 : i];
-        require(arc.radius==17 && arc.size==3.8f && arc.rect.w==38 && arc.rect.h==38 &&
+        require(arc.radius==17 && arc.size==4 && arc.rect.w==38 && arc.rect.h==38 &&
             icon.rect.w==16 && icon.rect.h==16 && icon.rect.x==arc.rect.x+11 && icon.rect.y==arc.rect.y+11,
             "centered provider artwork and gauge geometry");
     }
@@ -161,44 +155,87 @@ void radialLayoutTests() {
         std::any_of(layout.items.begin(),layout.items.end(),[&](const Item& item) {
             return item.text==L"<1m" && item.rect.y==lastPercent.rect.y && item.rect.x==longReset.rect.x;
         }), "right-aligned metrics include full countdowns");
-    require(textItem(layout,L"Sign in to see quota").ink==Ink::SecondaryText &&
+    require(textItem(layout,L"Quota unavailable").ink==Ink::SecondaryText &&
         textItem(layout,L"Claude/GPT").rect.y==textItem(layout,L"1%").rect.y &&
         textItem(layout,L"1%").rect.x==textItem(layout,L"100%").rect.x &&
         textItem(layout,L"88%").rect.y>textItem(layout,L"1%").rect.y, "provider error and both secondary pool windows");
-    require(textItem(layout,L"Max").rect.x==textItem(layout,L"Claude").rect.x &&
-        textItem(layout,L"second").rect.x>icons.back().rect.x+icons.back().rect.w,
-        "tier and short account name fit beside the provider gauge");
+    require(std::none_of(layout.items.begin(),layout.items.end(),[](const Item& item) {
+        return item.text==L"Max" || item.text==L"Claude" || item.text==L"second";
+    }),"tier and account labels stay in tooltips");
     auto lastTip=layout.hit(27,icons.back().rect.y+8);
     require(lastTip.action==Action::Detail && lastTip.index==3 && lastTip.tip.starts_with(L"second@example.test") &&
         lastTip.tip.find(L"Resets ")!=lastTip.tip.npos,"account identity and absolute reset timestamp");
     view.hovered=true;
-    auto hovered=makeLayout(cfg,view);
-    require(hovered.width==layout.width && hovered.height==layout.height && hovered.items.size()==layout.items.size()+2,
+    const auto hovered=makeLayout(cfg,view);
+    require(hovered.width==layout.width && hovered.height==layout.height && hovered.items.size()==layout.items.size()+3,
         "hover controls overlay unchanged geometry");
     for (const auto& control : hovered.regions) {
         if (control.hit.action==Action::Detail) continue;
-        require(control.rect.x>=longReset.rect.x+longReset.rect.w &&
-            hovered.hit(control.rect.x+control.rect.w/2,control.rect.y+control.rect.h/2).action==control.hit.action,
-            "visible controls have priority and do not cover first-row metrics");
+        const float x=control.rect.x+control.rect.w/2, y=control.rect.y+control.rect.h/2;
+        require(control.rect.y+control.rect.h<=hovered.viewport.y && hovered.hit(x,y).action==control.hit.action &&
+            !hovered.togglesOnDoubleClick(x,y,view.face), "hover controls have separate hit targets above the rows");
     }
-    require(hovered.hit(270,16).action==Action::Refresh && hovered.hit(270,37).action==Action::Settings,
-        "both radial actions accessible");
-    require(layout.skinOnDoubleClick(270,16,cfg.skin,view.face)==Skin::Card &&
-        hovered.skinOnDoubleClick(27,icons.back().rect.y+8,cfg.skin,view.face)==Skin::Card &&
-        !hovered.skinOnDoubleClick(270,16,cfg.skin,view.face) &&
-        !hovered.skinOnDoubleClick(270,37,cfg.skin,view.face),
-        "Radial switches to Card across its surface while hover controls keep their actions");
+    require(layout.hit(113,15).action==Action::Surface && hovered.hit(113,15).action==Action::Refresh &&
+        hovered.hit(135,15).action==Action::ToggleCompact && hovered.hit(135,15).tip==L"Compact" &&
+        hovered.hit(157,15).action==Action::Settings, "only hovering reveals the three normal controls");
+    require(hovered.togglesOnDoubleClick(27,icons.back().rect.y+8,view.face) &&
+        layout.togglesOnDoubleClick(135,15,view.face) && !layout.togglesOnDoubleClick(180,15,view.face),
+        "double-click anywhere on the normal body toggles compact mode");
     view.maxHeight=100; view.scroll=9999;
     const auto scrolled=makeLayout(cfg,view);
     require(scrolled.height==100 && scrolled.scroll==scrolled.maxScroll && scrolled.hit(27,77).index==3 &&
-        scrolled.hit(270,16).action==Action::Refresh, "long account lists scroll under stationary hover controls");
+        scrolled.hit(113,15).action==Action::Refresh, "long account lists scroll under stationary hover controls");
 
+    cfg.compact=true;
+    view.scroll=0;
+    view.hovered=false;
+    const auto compact=makeLayout(cfg,view);
+    require(compact.height==42 && compact.cornerRadius==21 && compact.maxScroll==0 && compact.cards.empty(),
+        "compact is a single frameless capsule with no reorder slots");
+    std::vector<Item> microArcs, microIcons;
+    for (const auto& item : compact.items) {
+        if (item.mark==Mark::Arc) microArcs.push_back(item);
+        if (item.mark==Mark::Claude || item.mark==Mark::Codex || item.mark==Mark::Antigravity)
+            microIcons.push_back(item);
+    }
+    require(microArcs.size()==arcs.size() && microIcons.size()==icons.size(), "both modes show the same providers and windows");
+    for (size_t i=0; i<microArcs.size(); ++i) {
+        const auto& arc=microArcs[i];
+        const auto& icon=microIcons[i<=1 ? 0 : i];
+        require(arc.rect.w==26 && arc.rect.h==26 && arc.sweep==arcs[i].sweep && arc.fraction==arcs[i].fraction &&
+            icon.rect.w==13 && icon.rect.h==13 && icon.rect.x==arc.rect.x+6.5f && icon.rect.y==arc.rect.y+6.5f,
+            "micro-rings retain their arcs, fractions and centered provider art");
+    }
+    for (size_t i=0; i<microIcons.size(); ++i) {
+        const auto& icon=microIcons[i];
+        const auto itemTip=compact.hit(icon.rect.x+6,21);
+        require(icon.rect.y==microIcons.front().rect.y && (i==0 || icon.rect.x>microIcons[i-1].rect.x) &&
+            itemTip.index==static_cast<int>(i) && itemTip.tip==layout.hit(27,icons[i].rect.y+8).tip,
+            "compact items flow horizontally and reuse complete account tooltips");
+    }
+    const auto& compactWeek=textItem(compact,L"38%");
+    require(compactWeek.rect.x==microArcs.front().rect.x+31 && compactWeek.bold && compactWeek.mono &&
+        compactWeek.rgb==week.rgb && textItem(compact,L"0%").rgb==lastPercent.rgb &&
+        textItem(compact,L"—").ink==Ink::SecondaryText &&
+        std::none_of(compact.items.begin(),compact.items.end(),[](const Item& item) {
+            return item.text==L"86%" || item.mark==Mark::Refresh || item.mark==Mark::Gear;
+        }),"compact selects weekly when available, falls back to a single window, and shows unavailable data as a dash");
+    require(compact.hit(compact.width-14,21).action==Action::ToggleCompact &&
+        compact.hit(compact.width-14,21).tip==L"Expand" &&
+        !compact.togglesOnDoubleClick(compact.width-14,21,view.face) &&
+        compact.togglesOnDoubleClick(25,21,view.face), "Expand and the compact body can return to normal");
+    view.maxWidth=130; view.scroll=9999;
+    const auto hscroll=makeLayout(cfg,view);
+    require(hscroll.width==130 && hscroll.scroll==hscroll.maxScroll && hscroll.hit(50,21).index==3 &&
+        hscroll.hit(116,21).action==Action::ToggleCompact, "overflow scroll keeps Expand within reach");
+
+    cfg.compact=false;
     cfg.rows={cfg.rows[2]}; cfg.rows[0].quota.windows={{"Claude/GPT",44,now+60}};
     view.scroll=0;
     const auto secondaryOnly=makeLayout(cfg,view);
     require(textItem(secondaryOnly,L"Gemini unavailable").rect.h==38 &&
         textItem(secondaryOnly,L"56%").rect.y==textItem(secondaryOnly,L"Claude/GPT").rect.y,
-        "a secondary-only Antigravity account honestly reports both pool states");
+        "a secondary-only Antigravity account reports both pool states");
     constexpr std::array positions{0.f,.2f,.42f,.68f,1.f};
     constexpr std::array<uint32_t,5> dark{0xf38ba8,0xfab387,0xf9e2af,0xaee4a2,0x94e3ae};
     constexpr std::array<uint32_t,5> light{0xc81e40,0xbd3c18,0xb45309,0x27753b,0x047857};
