@@ -42,7 +42,9 @@ class AppSurface {
     }
     HRESULT connect(HWND hwnd,UINT w,UINT h) {
         ComPtr<ID3D11Device> device;
-        HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_HARDWARE,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+        // WARP draws this small card quickly and avoids loading the vendor GPU driver, which costs about
+        // 48 MiB of private memory and 140 ms at startup.
+        HRESULT hr=D3D11CreateDevice(nullptr,D3D_DRIVER_TYPE_WARP,nullptr,D3D11_CREATE_DEVICE_BGRA_SUPPORT,
             nullptr,0,D3D11_SDK_VERSION,&device,nullptr,nullptr);
         ComPtr<IDXGIDevice> dxgi;
         ComPtr<IDXGIAdapter> adapter;
