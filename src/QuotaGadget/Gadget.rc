@@ -4,6 +4,8 @@
 102 ICON "Assets/TrayDark.ico"
 103 ICON "Assets/TrayLight.ico"
 201 RCDATA "Assets/Codex.png"
+#ifndef QUOTAGADGET_MINIMAL
 202 RCDATA "Assets/Claude.png"
+#endif
 203 RCDATA "Assets/Antigravity.png"
 1 RT_MANIFEST "Gadget.manifest"

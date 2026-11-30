@@ -47,6 +47,20 @@ bool existsChecked(const fs::path& p) {
     if (ec) bad();
     return found;
 }
+std::optional<double> coordinate(const Json& value) {
+    if (value.kind==Json::Number) return value.number();
+    return {};
+}
+// Both editions replace accounts.json atomically. Serialize replacements with Minimal's
+// read/modify/write so a simultaneous Full save cannot disappear between those steps.
+struct ConfigWriteLock {
+    WinHandle mutex{CreateMutexW(nullptr,FALSE,L"Local\\QuotaGadget.ConfigWriter")};
+    ConfigWriteLock() {
+        const DWORD result=WaitForSingleObject(mutex.value,2000);
+        if (result!=WAIT_OBJECT_0 && result!=WAIT_ABANDONED) bad();
+    }
+    ~ConfigWriteLock() { ReleaseMutex(mutex.value); }
+};
 }
 
 std::wstring wide(std::string_view s) {
@@ -186,7 +200,7 @@ Config loadConfig(const fs::path& path) {
     if (!existsChecked(path)) return c;
     c.original=fileJson(path);
     const auto& root=c.original;
-    if (root.kind!=Json::Object || root["accounts"].kind!=Json::Array) bad();
+    if (root.kind!=Json::Object || (root["accounts"].kind!=Json::Null && root["accounts"].kind!=Json::Array)) bad();
     for (const auto& item : root["accounts"].items) {
         auto account=accountFrom(item);
         if (account.provider==Provider::Antigravity ? !account.profile.empty() :
@@ -194,8 +208,8 @@ Config loadConfig(const fs::path& path) {
         if (std::any_of(c.rows.begin(),c.rows.end(),[&](const Row& r){return r.account==account;})) bad();
         c.rows.push_back({std::move(account),{}});
     }
-    if (root["left"].kind==Json::Number) c.left=root["left"].number();
-    if (root["top"].kind==Json::Number) c.top=root["top"].number();
+    c.left=coordinate(root["left"]);
+    c.top=coordinate(root["top"]);
     c.alwaysOnTop=root["alwaysOnTop"].flag(true);
     c.startWithWindows=root["startWithWindows"].flag();
     c.collapsed=root["collapsed"].flag(); c.hidden=root["hidden"].flag();
@@ -203,7 +217,7 @@ Config loadConfig(const fs::path& path) {
     if (theme=="dark" || theme=="light") c.theme=theme;
     return c;
 }
-void saveConfig(const fs::path& path,const Config& c) {
+void saveConfig(const fs::path& path,Config& c) {
     Json root=c.original, accounts=Json::array();
     for (const Row& row:c.rows) {
         Json item=Json::object();
@@ -220,16 +234,48 @@ void saveConfig(const fs::path& path,const Config& c) {
     root.set("alwaysOnTop",Json::boolean(c.alwaysOnTop)); root.set("startWithWindows",Json::boolean(c.startWithWindows));
     root.set("collapsed",Json::boolean(c.collapsed)); root.set("hidden",Json::boolean(c.hidden));
     root.set("theme",Json::str(c.theme));
+    ConfigWriteLock lock;
+    // Keep Full's last local values as its edit baseline. Its visible window need
+    // not move or hide when Minimal edits the shared preferences on disk.
+    Json local=root;
+    if (!safePath(path)) bad();
+    if (existsChecked(path)) {
+        const auto disk=fileJson(path);
+        if (disk.kind!=Json::Object) bad();
+        if (c.left==coordinate(c.original["left"]) && c.top==coordinate(c.original["top"])) {
+            root.set("left",disk["left"]);
+            root.set("top",disk["top"]);
+        }
+        if (c.hidden==c.original["hidden"].flag()) root.set("hidden",Json::boolean(disk["hidden"].flag()));
+    }
     writeAtomic(path,root.dump());
+    c.original=std::move(local);
 }
-void loadCache(const fs::path& path,Config& c) {
+namespace {
+template<class Edit> void updateMinimalConfig(const fs::path& path,Edit edit) {
+    ConfigWriteLock lock;
+    if (!safePath(path)) bad();
+    auto current=loadConfig(path);
+    edit(current.original);
+    writeAtomic(path,current.original.dump());
+}
+}
+void saveMinimalPosition(const fs::path& path,double left,double top) {
+    updateMinimalConfig(path,[&](Json& doc) {
+        doc.set("left",Json::num(left));
+        doc.set("top",Json::num(top));
+    });
+}
+void saveMinimalHidden(const fs::path& path,bool hidden) {
+    updateMinimalConfig(path,[&](Json& doc) { doc.set("hidden",Json::boolean(hidden)); });
+}
+namespace {
+template<class Visit> void readCache(const fs::path& path,Visit visit) {
     Json cache;
     try { cache=fileJson(path); } catch(const std::exception&) { return; }
     for (const Json& entry:cache.items) {
         try {
             auto account=accountFrom(entry["Account"]);
-            auto it=std::find_if(c.rows.begin(),c.rows.end(),[&](const Row& r){return r.account==account;});
-            if (it==c.rows.end()) continue;
             Quota q;
             q.fetched=timestamp(entry["FetchedAt"].text());
             q.tier=entry["Tier"].text(); q.email=entry["Email"].text();
@@ -244,9 +290,27 @@ void loadCache(const fs::path& path,Config& c) {
                 q.resets=static_cast<int>(count);
                 for (auto& date:resets["Expiries"].items) if (auto t=timestamp(date.text())) q.expiries.push_back(t);
             }
-            if (q.fetched && !q.windows.empty()) it->quota=std::move(q);
+            if (q.fetched && !q.windows.empty()) visit(std::move(account),std::move(q));
         } catch (const std::exception&) { continue; }
     }
+}
+}
+void loadCache(const fs::path& path,Config& c) {
+    readCache(path,[&](Account account,Quota q) {
+        auto it=std::find_if(c.rows.begin(),c.rows.end(),[&](const Row& r){return r.account==account;});
+        if (it!=c.rows.end()) it->quota=std::move(q);
+    });
+}
+std::vector<Row> loadDesktopCache(const fs::path& path) {
+    std::vector<Row> rows;
+    if (!safePath(path)) return rows;
+    readCache(path,[&](Account account,Quota q) {
+        if (account.provider==Provider::Claude || std::any_of(rows.begin(),rows.end(),
+            [&](const Row& r){return r.account.provider==account.provider;})) return;
+        rows.push_back({std::move(account),std::move(q)});
+    });
+    std::sort(rows.begin(),rows.end(),[](const Row& a,const Row& b){return a.account.provider<b.account.provider;});
+    return rows;
 }
 void saveCache(const fs::path& path,const Config& c) {
     Json entries=Json::array();

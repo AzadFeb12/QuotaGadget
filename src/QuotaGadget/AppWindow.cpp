@@ -1,10 +1,8 @@
 #include "AppSurface.h"
+#include "WindowCommon.h"
 #include "Providers.h"
-#include "WinHandle.h"
 #include <windowsx.h>
 #include <commctrl.h>
-#include <dwmapi.h>
-#include <shellapi.h>
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -17,12 +15,6 @@ constexpr UINT_PTR pollTimer=1, clockTimer=2, spinTimer=3;
 constexpr wchar_t windowClass[]=L"QuotaGadget.Desktop.Cpp";
 constexpr wchar_t runKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
-bool systemLight(const wchar_t* value) {
-    DWORD light=1, size=sizeof(light);
-    RegGetValueW(HKEY_CURRENT_USER,L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-        value,RRF_RT_REG_DWORD,nullptr,&light,&size);
-    return light!=0;
-}
 bool setStartup(bool enable) {
     HKEY key{};
     if (RegCreateKeyExW(HKEY_CURRENT_USER,runKey,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr)!=ERROR_SUCCESS) return false;
@@ -42,12 +34,6 @@ bool setStartup(bool enable) {
     RegCloseKey(key);
     return result==ERROR_SUCCESS;
 }
-fs::path gadgetHome() {
-    wchar_t path[32768];
-    DWORD size=GetEnvironmentVariableW(L"APPDATA",path,static_cast<DWORD>(std::size(path)));
-    if (!size || size>=std::size(path) || !fs::path(path).is_absolute()) throw std::runtime_error("Missing data folder");
-    return fs::path(path)/L"QuotaGadget";
-}
 Account newAccount(Provider p,const fs::path& home) {
     if (p==Provider::Antigravity) return {p,{}};
     GUID id{};
@@ -59,35 +45,6 @@ Account newAccount(Provider p,const fs::path& home) {
 }
 bool sameEmail(const std::string& a,const std::string& b) {
     return !a.empty() && !b.empty() && CompareStringOrdinal(wide(a).c_str(),-1,wide(b).c_str(),-1,TRUE)==CSTR_EQUAL;
-}
-struct Options {
-    fs::path config, previews;
-    bool isolated=false,noTray=false,startup=false;
-};
-Options arguments(int argc,wchar_t* argv[]) {
-    Options o;
-    for (int i=1;i<argc;++i) {
-        std::wstring_view a=argv[i];
-        if (a==L"--isolated") o.isolated=true;
-        else if (a==L"--no-tray") o.noTray=true;
-        else if (a==L"--startup") o.startup=true;
-        else if (a==L"--config" && i+1<argc) o.config=fs::absolute(argv[++i]).lexically_normal();
-        else if (a==L"--render-previews" && i+1<argc) o.previews=fs::absolute(argv[++i]);
-        else throw std::runtime_error("Invalid arguments");
-    }
-    if (o.isolated==o.config.empty() || (o.noTray && !o.isolated)) throw std::runtime_error("Isolated mode requires a config path");
-    if (!o.previews.empty()) return o;
-    if (o.isolated) {
-        auto home=gadgetHome();
-        if (!safePath(o.config) || !safePath(o.config.parent_path()/L"cache.json"))
-            throw std::runtime_error("Choose an isolated folder");
-        for (auto p=o.config;;p=p.parent_path()) {
-            if (CompareStringOrdinal(p.c_str(),-1,home.c_str(),-1,TRUE)==CSTR_EQUAL) throw std::runtime_error("Choose an isolated folder");
-            if (p==p.root_path()) break;
-        }
-        if (_wcsicmp(o.config.filename().c_str(),L"cache.json")==0) throw std::runtime_error("Choose a distinct config file");
-    } else o.config=gadgetHome()/L"accounts.json";
-    return o;
 }
 enum class Operation { Fetch, Add, Discover };
 struct Work {
@@ -159,12 +116,7 @@ class Gadget {
     void theme() {
         view.light=config.lightTheme(systemLight(L"AppsUseLightTheme"));
         lightTray=systemLight(L"SystemUsesLightTheme");
-        BOOL dark=!view.light;
-        DWORD corner=DWMWCP_ROUND,backdrop=DWMSBT_TRANSIENTWINDOW;
-        DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
-        DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
-        DwmSetWindowAttribute(hwnd,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop));
-        MARGINS glass{-1,-1,-1,-1}; DwmExtendFrameIntoClientArea(hwnd,&glass);
+        applyAcrylic(hwnd,view.light);
     }
     std::wstring summary() const {
         std::wstring result=L"Quota";
@@ -189,15 +141,7 @@ class Gadget {
     }
     void updateTray(bool install=false) {
         if (options.noTray || closing) return;
-        NOTIFYICONDATAW data{};
-        data.cbSize=sizeof(data); data.hWnd=hwnd; data.uID=1;
-        data.uFlags=NIF_ICON|NIF_MESSAGE|NIF_TIP;
-        data.uCallbackMessage=trayEvent;
-        data.hIcon=static_cast<HICON>(LoadImageW(GetModuleHandleW(nullptr),MAKEINTRESOURCEW(lightTray?103:102),
-            IMAGE_ICON,GetSystemMetricsForDpi(SM_CXSMICON,dpi),GetSystemMetricsForDpi(SM_CYSMICON,dpi),LR_SHARED));
-        auto message=summary(); wcscpy_s(data.szTip,message.c_str());
-        if (install || !tray) tray=Shell_NotifyIconW(NIM_ADD,&data)!=FALSE;
-        else Shell_NotifyIconW(NIM_MODIFY,&data);
+        tray=updateTrayIcon(hwnd,dpi,trayEvent,lightTray,summary().c_str(),install || !tray);
     }
     void visibility(bool show) {
         if (!show && !tray) {view.status=L"The notification area is unavailable."; arrange(); return;}
@@ -479,8 +423,7 @@ class Gadget {
         case WM_CLOSE: close(); return 0;
         case WM_DESTROY: {
             if (tray) {
-                NOTIFYICONDATAW data{}; data.cbSize=sizeof(data); data.hWnd=hwnd; data.uID=1;
-                Shell_NotifyIconW(NIM_DELETE,&data); tray=false;
+                removeTrayIcon(hwnd); tray=false;
             }
             PostQuitMessage(0); return 0;
         }
@@ -535,37 +478,72 @@ public:
         UpdateWindow(hwnd);
         SetTimer(hwnd,pollTimer,300000,nullptr); SetTimer(hwnd,clockTimer,30000,nullptr);
         PostMessageW(hwnd,initialRefresh,0,0);
-        MSG msg{}; BOOL status;
-        while ((status=GetMessageW(&msg,nullptr,0,0))>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
-        return status<0?1:0;
+        return windowMessageLoop();
     }
 };
+
+Layout iconSheet() {
+    Layout sheet;
+    sheet.width = 336; sheet.height = 346;
+    for (int theme = 0; theme < 2; ++theme) {
+        const float top = theme == 0 ? 0.0f : 173.0f;
+        Item bg; bg.mark = Mark::Box; bg.rect = {0,top,336,173}; bg.ink = theme ? Ink::LightTaskbar : Ink::DarkTaskbar;
+        sheet.items.push_back(bg);
+        const Ink ink = theme ? Ink::DarkInk : Ink::LightInk;
+        Item heading; heading.mark = Mark::Text; heading.rect = {12,top+3,300,18}; heading.ink = ink;
+        heading.size = 10; heading.bold = true; heading.text = theme ? L"Light taskbar" : L"Dark taskbar";
+        sheet.items.push_back(heading);
+        const int sizes[] = {256,64,32,16};
+        const float centers[] = {78,185,248,301};
+        for (int j=0; j<4; ++j) {
+            const float side = static_cast<float>(sizes[j])/2;
+            Item icon; icon.mark = theme ? Mark::TrayLight : Mark::TrayDark;
+            icon.rect = {centers[j]-side/2,top+87-side/2,side,side};
+            sheet.items.push_back(icon);
+            Item size; size.mark=Mark::Text; size.rect={centers[j]-26,top+150,52,18}; size.ink=ink;
+            size.size=9; size.align=Align::Center; size.text=std::to_wstring(sizes[j])+L" px";
+            sheet.items.push_back(std::move(size));
+        }
+    }
+    return sheet;
+}
+
+int renderPreviews(const fs::path& directory) {
+    try {
+        fs::create_directories(directory);
+        Renderer renderer;
+        std::tm local{};
+        local.tm_year = 126; local.tm_mon = 2; local.tm_mday = 18;
+        local.tm_hour = 17; local.tm_min = 28; local.tm_isdst = -1;
+        View view;
+        view.now = static_cast<int64_t>(std::mktime(&local));
+        const auto now = view.now;
+        Config config;
+        config.rows = {
+            {{Provider::Codex,{}}, {{{"5h",14,now+17280},{"Week",34,now+597600}},
+                "Pro","alex@example.com","",2,{now+86400*7,now+86400*14},now}},
+            {{Provider::Claude,{}}, {{{"5h",62,now+7980},{"Week",18,now+363600}},
+                "Max 5×","studio@work.dev","",-1,{},now}},
+            {{Provider::Antigravity,{}}, {{{"Gemini 5h",8,now+10980},{"Gemini Week",26,now+532800},
+                {"Claude/GPT 5h",83,now+3120},{"Claude/GPT Week",59,now+342000}},
+                "Ultra","orbit@example.com","",-1,{},now}}
+        };
+        for (bool light : {false,true}) {
+            view.light = light;
+            const std::wstring prefix = light ? L"light-" : L"dark-";
+            for (auto face : {Face::Expanded,Face::Compact,Face::Settings}) {
+                view.face = face;
+                auto name = prefix + (face == Face::Expanded ? L"expanded.png" : face == Face::Compact ? L"compact.png" : L"settings.png");
+                auto layout = makeLayout(config,view);
+                savePreviewPng(renderer,layout,directory/name,face == Face::Compact ? 18.0f : 16.0f);
+            }
+        }
+        savePreviewPng(renderer,iconSheet(),directory/L"icon-b1-sheet.png",16);
+        return 0;
+    } catch (...) { return 1; }
+}
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
-    int argc=0;
-    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    if (!argv) return 1;
-    Options options;
-    try { options=arguments(argc,argv); }
-    catch (...) { LocalFree(argv); return 2; }
-    LocalFree(argv);
-    HRESULT hr=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    if (FAILED(hr)) return 1;
-    int result=1;
-    try {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        if (!options.previews.empty()) result=renderPreviews(options.previews);
-        else {
-            WinHandle mutex(options.isolated ? nullptr : CreateMutexW(nullptr,FALSE,L"Local\\QuotaGadget.Desktop"));
-            if (!options.isolated && (!mutex.value || GetLastError()==ERROR_ALREADY_EXISTS)) result=mutex.value?0:1;
-            else { Gadget app(std::move(options)); result=app.show(instance); }
-        }
-    } catch (...) {
-        // Startup errors never disclose paths, account identities or provider payloads.
-        if (!options.isolated && options.previews.empty())
-            MessageBoxW(nullptr,L"Could not load gadget settings. Check accounts.json and reopen the gadget.",L"QuotaGadget",MB_OK|MB_ICONERROR);
-    }
-    CoUninitialize();
-    return result;
+    return runWindow<Gadget>(instance,L"Local\\QuotaGadget.Desktop",renderPreviews,true);
 }

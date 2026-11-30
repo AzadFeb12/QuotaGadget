@@ -6,11 +6,30 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <ctime>
 #include <map>
+#include <numbers>
 #include <tuple>
 
 using Microsoft::WRL::ComPtr;
+
+uint32_t quotaGradient(bool light, float fraction) {
+    static constexpr std::array positions{0.0f, .20f, .42f, .68f, 1.0f};
+    static constexpr std::array<uint32_t,5> dark{0xf38ba8,0xfab387,0xf9e2af,0xaee4a2,0x94e3ae};
+    static constexpr std::array<uint32_t,5> jewel{0xa81f2d,0x904305,0x824b07,0x106236,0x035f48};
+    const auto& colors = light ? jewel : dark;
+    const float t = std::clamp(fraction, 0.0f, 1.0f);
+    size_t i = 1;
+    while (i + 1 < positions.size() && t > positions[i]) ++i;
+    const float blend = (t - positions[i-1]) / (positions[i] - positions[i-1]);
+    uint32_t rgb = 0;
+    for (auto shift : {16,8,0}) {
+        const float start = static_cast<float>((colors[i-1] >> shift) & 255);
+        const float end = static_cast<float>((colors[i] >> shift) & 255);
+        rgb |= static_cast<uint32_t>(std::lround(std::lerp(start, end, blend))) << shift;
+    }
+    return rgb;
+}
+
 namespace {
 struct Failure { HRESULT hr; };
 void check(HRESULT hr) { if (FAILED(hr)) throw Failure{hr}; }
@@ -92,7 +111,8 @@ struct Renderer::State {
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTypography> numbers;
-    using FontKey = std::tuple<float, bool, Align>;
+    using FontKey = std::tuple<float, bool, Align, bool>;
+    const wchar_t* monoFamily = nullptr;
     std::map<FontKey, ComPtr<IDWriteTextFormat>> fonts;
     using TextKey = std::tuple<std::wstring, FontKey, float, float>;
     std::map<TextKey, ComPtr<IDWriteTextLayout>> texts;
@@ -132,10 +152,20 @@ struct Renderer::State {
     }
     void label(const Item& e) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
-        const FontKey key{e.size,e.bold,e.align};
+        const FontKey key{e.size,e.bold,e.align,e.mono};
         auto& font = fonts[key];
         if (!font) {
-            check(write->CreateTextFormat(L"Segoe UI Variable Text", nullptr,
+            if (e.mono && !monoFamily) {
+                ComPtr<IDWriteFontCollection> families;
+                check(write->GetSystemFontCollection(&families));
+                monoFamily = L"Segoe UI Variable Text";
+                for (auto name : {L"Cascadia Mono",L"Consolas"}) {
+                    UINT32 index{}; BOOL exists{};
+                    check(families->FindFamilyName(name,&index,&exists));
+                    if (exists) { monoFamily = name; break; }
+                }
+            }
+            check(write->CreateTextFormat(e.mono ? monoFamily : L"Segoe UI Variable Text", nullptr,
                 e.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
                 DWRITE_FONT_STRETCH_NORMAL, e.size, L"en-US", &font));
             check(font->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
@@ -178,7 +208,7 @@ struct Renderer::State {
         }
         const auto r = bounds(e.rect);
         if (e.mark == Mark::Codex) {
-            brush->SetColor(color(light ? Ink::DarkInk : Ink::LightInk,light));
+            if (!e.rgb) brush->SetColor(color(light ? Ink::DarkInk : Ink::LightInk,light));
             auto aa = target->GetAntialiasMode();
             target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
             target->FillOpacityMask(iconBitmap.Get(),brush.Get(),D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&r,nullptr);
@@ -234,11 +264,76 @@ struct Renderer::State {
             if (e.angle != 0) target->SetTransform(previous);
         }
     }
+    void arc(const Item& e, bool light) {
+        float dpiX, dpiY;
+        target->GetDpi(&dpiX,&dpiY);
+        const float pixelX = 96 / dpiX, pixelY = 96 / dpiY, feather = (pixelX + pixelY) / 2;
+        const float left = std::floor(e.rect.x / pixelX), top = std::floor(e.rect.y / pixelY);
+        const UINT width = static_cast<UINT>(std::ceil((e.rect.x + e.rect.w) / pixelX) - left);
+        const UINT height = static_cast<UINT>(std::ceil((e.rect.y + e.rect.h) / pixelY) - top);
+        const float cx = e.rect.x + e.rect.w/2, cy = e.rect.y + e.rect.h/2;
+        constexpr float pi = std::numbers::pi_v<float>;
+        const float start = e.angle * pi/180, sweep = e.sweep * pi/180;
+        auto point = [&](float t) {
+            const float a = start + t*sweep;
+            return D2D1::Point2F(e.radius*std::cos(a),e.radius*std::sin(a));
+        };
+        const auto first = point(0), tip = point(e.fraction), last = point(1);
+        std::vector<uint32_t> pixels(static_cast<size_t>(width)*height);
+        for (UINT y = 0; y < height; ++y) {
+            for (UINT x = 0; x < width; ++x) {
+                const float dx = (left + static_cast<float>(x) + .5f)*pixelX - cx;
+                const float dy = (top + static_cast<float>(y) + .5f)*pixelY - cy;
+                const float radial = std::abs(std::hypot(dx,dy) - e.radius);
+                auto coverage = [&](float distance) {
+                    return std::clamp((e.size/2 - distance)/feather + .5f, 0.0f, 1.0f);
+                };
+                if (coverage(radial) == 0) continue;
+                float angle = std::atan2(dy,dx) - start;
+                if (sweep < 0) angle = -angle;
+                if (angle < 0) angle += 2*pi;
+                if (angle >= 2*pi) angle -= 2*pi;
+                const float along = angle / std::abs(sweep);
+                auto distance = [&](D2D1_POINT_2F p) { return std::hypot(dx-p.x,dy-p.y); };
+                const float fromStart = distance(first);
+                const float track = coverage(along <= 1 ? radial : std::min(fromStart,distance(last)));
+                if (track == 0) continue;
+                float active = 0, t = along;
+                if (e.fraction > 0) {
+                    if (along <= e.fraction) active = coverage(radial);
+                    else {
+                        const float fromTip = distance(tip);
+                        active = coverage(std::min(fromStart,fromTip));
+                        t = fromStart < fromTip ? 0 : e.fraction;
+                    }
+                }
+                // Both strokes cover the same centerline. Composite their disjoint coverage
+                // once to avoid a dark outline on the antialiased edge of the colored stroke.
+                const float exposed = std::max(0.0f,track-active) * (light ? .12f : 1.0f);
+                const uint32_t recessed = light ? 0x0f172a : 0x545463;
+                const uint32_t fill = quotaGradient(light,t);
+                uint32_t pixel = static_cast<uint32_t>(std::lround(255*(active+exposed))) << 24;
+                for (auto shift : {16,8,0}) {
+                    const float channel = static_cast<float>((fill >> shift) & 255)*active +
+                        static_cast<float>((recessed >> shift) & 255)*exposed;
+                    pixel |= static_cast<uint32_t>(std::lround(channel)) << shift;
+                }
+                pixels[static_cast<size_t>(y)*width+x] = pixel;
+            }
+        }
+        ComPtr<ID2D1Bitmap> bitmap;
+        const auto properties = D2D1::BitmapProperties(
+            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),dpiX,dpiY);
+        check(target->CreateBitmap({width,height},pixels.data(),width*4,properties,&bitmap));
+        const auto rect = D2D1::RectF(left*pixelX,top*pixelY,(left+static_cast<float>(width))*pixelX,
+            (top+static_cast<float>(height))*pixelY);
+        target->DrawBitmap(bitmap.Get(),rect,1,D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+    }
     void paint(const Layout& layout) {
         const bool light = layout.light;
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         Rect full{0,0,layout.width,layout.height};
-        const float rad = layout.height == 36 ? 18.0f : 16.0f;
+        const float rad = layout.cornerRadius ? layout.cornerRadius : layout.height == 36 ? 18.0f : 16.0f;
         brush->SetOpacity(1);
         brush->SetColor(color(Ink::Glass,light));
         target->FillRoundedRectangle(rounded(full,rad),brush.Get());
@@ -253,10 +348,11 @@ struct Renderer::State {
                 }
                 if (clipped && (e.rect.y + e.rect.h < layout.viewport.y || e.rect.y > layout.viewport.y + layout.viewport.h ||
                     e.rect.x + e.rect.w < layout.viewport.x || e.rect.x > layout.viewport.x + layout.viewport.w)) continue;
-                brush->SetColor(color(e.ink, light));
+                brush->SetColor(e.rgb ? D2D1::ColorF(*e.rgb) : color(e.ink,light));
                 brush->SetOpacity(e.opacity);
                 switch (e.mark) {
                 case Mark::Text: label(e); break;
+                case Mark::Arc: arc(e,light); break;
                 case Mark::Box: target->FillRoundedRectangle(rounded(e.rect,e.radius),brush.Get()); break;
                 case Mark::Outline: target->DrawRoundedRectangle(rounded(e.rect,e.radius,.5f),brush.Get(),1); break;
                 case Mark::Meter:
@@ -310,7 +406,12 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const fs::path& path)
     check(frame->WriteSource(bitmap,nullptr));
     check(frame->Commit()); check(encoder->Commit());
 }
-void renderFile(IWICImagingFactory* wic, ID2D1Factory* d2d, Renderer& renderer, const Layout& layout, const fs::path& path) {
+}
+
+void savePreviewPng(Renderer& renderer, const Layout& layout, const fs::path& path, float backdropRadius) {
+    auto wic = imaging();
+    ComPtr<ID2D1Factory> d2d;
+    check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf()));
     ComPtr<IWICBitmap> bitmap;
     check(wic->CreateBitmap(static_cast<UINT>(std::ceil(layout.width*2)),static_cast<UINT>(std::ceil(layout.height*2)),
         GUID_WICPixelFormat32bppPBGRA,WICBitmapCacheOnLoad,&bitmap));
@@ -323,74 +424,11 @@ void renderFile(IWICImagingFactory* wic, ID2D1Factory* d2d, Renderer& renderer, 
     // A neutral desktop under the acrylic tint keeps both previews true to the selected theme.
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(color(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar,layout.light),&backdrop));
-    target->FillRoundedRectangle(rounded({0,0,layout.width,layout.height}, layout.height == 36 ? 18.0f : 16.0f),backdrop.Get());
+    target->FillRoundedRectangle(rounded({0,0,layout.width,layout.height}, backdropRadius),backdrop.Get());
     auto hr = renderer.draw(target.Get(),layout);
     check(target->EndDraw());
     check(hr);
     renderer.detach();
     target.Reset();
-    writePng(wic,bitmap.Get(),path);
-}
-Layout iconSheet() {
-    Layout sheet;
-    sheet.width = 336; sheet.height = 346;
-    for (int theme = 0; theme < 2; ++theme) {
-        const float top = theme == 0 ? 0.0f : 173.0f;
-        Item bg; bg.mark = Mark::Box; bg.rect = {0,top,336,173}; bg.ink = theme ? Ink::LightTaskbar : Ink::DarkTaskbar;
-        sheet.items.push_back(bg);
-        const Ink ink = theme ? Ink::DarkInk : Ink::LightInk;
-        Item heading; heading.mark = Mark::Text; heading.rect = {12,top+3,300,18}; heading.ink = ink;
-        heading.size = 10; heading.bold = true; heading.text = theme ? L"Light taskbar" : L"Dark taskbar";
-        sheet.items.push_back(heading);
-        const int sizes[] = {256,64,32,16};
-        const float centers[] = {78,185,248,301};
-        for (int j=0; j<4; ++j) {
-            const float side = static_cast<float>(sizes[j])/2;
-            Item icon; icon.mark = theme ? Mark::TrayLight : Mark::TrayDark;
-            icon.rect = {centers[j]-side/2,top+87-side/2,side,side};
-            sheet.items.push_back(icon);
-            Item size; size.mark=Mark::Text; size.rect={centers[j]-26,top+150,52,18}; size.ink=ink;
-            size.size=9; size.align=Align::Center; size.text=std::to_wstring(sizes[j])+L" px";
-            sheet.items.push_back(std::move(size));
-        }
-    }
-    return sheet;
-}
-}
-
-int renderPreviews(const fs::path& directory) {
-    try {
-        fs::create_directories(directory);
-        auto wic = imaging();
-        ComPtr<ID2D1Factory> d2d;
-        check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf()));
-        Renderer renderer;
-        std::tm local{};
-        local.tm_year = 126; local.tm_mon = 2; local.tm_mday = 18;
-        local.tm_hour = 17; local.tm_min = 28; local.tm_isdst = -1;
-        View view;
-        view.now = static_cast<int64_t>(std::mktime(&local));
-        const auto now = view.now;
-        Config config;
-        config.rows = {
-            {{Provider::Codex,{}}, {{{"5h",14,now+17280},{"Week",34,now+597600}},
-                "Pro","alex@example.com","",2,{now+86400*7,now+86400*14},now}},
-            {{Provider::Claude,{}}, {{{"5h",62,now+7980},{"Week",18,now+363600}},
-                "Max 5×","studio@work.dev","",-1,{},now}},
-            {{Provider::Antigravity,{}}, {{{"Gemini 5h",8,now+10980},{"Gemini Week",26,now+532800},
-                {"Claude/GPT 5h",83,now+3120},{"Claude/GPT Week",59,now+342000}},
-                "Ultra","orbit@example.com","",-1,{},now}}
-        };
-        for (bool light : {false,true}) {
-            view.light = light;
-            const std::wstring prefix = light ? L"light-" : L"dark-";
-            for (auto face : {Face::Expanded,Face::Compact,Face::Settings}) {
-                view.face = face;
-                auto name = prefix + (face == Face::Expanded ? L"expanded.png" : face == Face::Compact ? L"compact.png" : L"settings.png");
-                renderFile(wic.Get(),d2d.Get(),renderer,makeLayout(config,view),directory/name);
-            }
-        }
-        renderFile(wic.Get(),d2d.Get(),renderer,iconSheet(),directory/L"icon-b1-sheet.png");
-        return 0;
-    } catch (...) { return 1; }
+    writePng(wic.Get(),bitmap.Get(),path);
 }

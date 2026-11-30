@@ -5,6 +5,7 @@
 #include <chrono>
 #include <map>
 #include <memory>
+#include <mutex>
 
 namespace {
 std::wstring variable(const wchar_t* key) {
@@ -249,4 +250,58 @@ bool login(const Account& a, const fs::path& home, std::stop_token stop) {
         Environment env{{codex ? L"CODEX_HOME" : L"CLAUDE_CONFIG_DIR",a.profile.wstring()}};
         return command(cli,Mode::Login,a.profile,env,codex ? L"login" : L"auth login --claudeai",stop).has_value();
     } catch (const std::exception&) { return false; }
+}
+
+Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string (*cliEmail)(), int64_t (*epoch)()) {
+    if (auto q=daemonQuota(stop)) return std::move(*q);
+    if (stop.stop_requested()) return failed("Refresh cancelled");
+    if (provider::findCli(Provider::Antigravity).empty()) return failed("Open Antigravity or install agy");
+    const auto email = cliEmail();
+    const auto usage = provider::agyCommand(false,stop);
+    if (usage.empty()) { auto q = failed("Check agy login or connection"); q.email = email; return q; }
+    auto q = provider::parseUsage(Provider::Antigravity,Json::parse(usage));
+    q.email = email;
+    if (!q.error.empty()) return q;
+    static std::mutex gate;
+    static int64_t nextTier{};
+    static std::string cachedEmail, cachedTier;
+    std::scoped_lock lock(gate);
+    if (email != cachedEmail) { cachedEmail = email; cachedTier.clear(); nextTier = 0; }
+    if (manual || epoch() >= nextTier) {
+        nextTier = 0;
+        try {
+            auto reply = provider::agyCommand(true,stop);
+            if (!reply.empty()) {
+                auto session = Json::parse(reply);
+                if (session.kind == Json::Object) {
+                    cachedTier = provider::displayTier(session);
+                    nextTier = epoch()+21600;
+                }
+            }
+        } catch (const std::exception&) {}
+    }
+    q.tier = cachedTier;
+    return q;
+}
+
+bool canImport(const Account& a) {
+    if (a.provider!=Provider::Antigravity) return provider::hasDefaultLogin(a);
+    try {
+        return hasDesktopProvider(a.provider) ||
+            (!provider::findCli(a.provider).empty() && !provider::agyEmail().empty());
+    } catch (const std::exception&) { return false; }
+}
+
+Quota fetchQuota(const Account& a, const fs::path& home, bool manual, std::stop_token stop) {
+    using provider::failed;
+    if (stop.stop_requested()) return failed("Refresh cancelled");
+    Quota q;
+    try {
+        q = a.provider == Provider::Antigravity ? provider::fetchAntigravity(manual,stop,provider::agyEmail) :
+            provider::fetchOAuth(a,home,stop);
+        if (stop.stop_requested()) return failed("Refresh cancelled");
+        if (!q.fetched && q.error.empty()) q.fetched = nowSeconds();
+    } catch (const std::exception&) { q = failed("Check login or quota data"); }
+    if (!q.error.empty() && q.email.empty() && !stop.stop_requested()) q.email = localEmail(a,home);
+    return q;
 }

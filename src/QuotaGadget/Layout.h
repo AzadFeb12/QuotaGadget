@@ -26,7 +26,7 @@ struct Hit {
 enum class Ink { Glass, Primary, Secondary, SecondaryText, Card, Track, Border, Specular, Accent, Pill,
     Mint, Amber, Coral, White, DarkTaskbar, LightTaskbar, DarkInk, LightInk };
 enum class Mark { Box, Outline, Text, Meter, Codex, Claude, Antigravity, Refresh, Up, Down,
-    Gear, Close, Grip, TrayDark, TrayLight };
+    Gear, Close, Grip, TrayDark, TrayLight, Arc };
 enum class Align { Left, Center, Right };
 struct Item {
     Mark mark{};
@@ -36,11 +36,15 @@ struct Item {
     bool clipped{}, bold{};
     Align align{};
     std::wstring text;
+    bool mono{};
+    float sweep{}, fraction{};
+    std::optional<uint32_t> rgb;
 };
 struct Region { Rect rect; Hit hit; bool clipped{}; };
 struct Layout {
     float width = 286, height{}, maxScroll{}, scroll{};
     bool light{};
+    float cornerRadius{};
     Rect viewport;
     std::vector<Item> items;
     std::vector<Region> regions;

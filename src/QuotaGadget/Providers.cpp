@@ -6,14 +6,14 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
-#include <mutex>
 
-namespace {
-Quota failed(const char* reason) {
+Quota provider::failed(const char* reason) {
     Quota q;
     q.error = reason;
     return q;
 }
+namespace {
+using provider::failed;
 bool visibleAscii(std::string_view s) {
     return !s.empty() && s.size() <= 65536 && std::all_of(s.begin(), s.end(),
         [](unsigned char c) { return c >= '!' && c <= '~'; });
@@ -306,7 +306,12 @@ Json liveHub(const fs::path& path) {
     } catch (const std::exception&) {}
     return {};
 }
-std::string agyEmail() {
+}
+provider::Reply provider::httpsRequest(const wchar_t* host,const std::wstring& path,const std::wstring& headers,
+                   const std::string& body,std::stop_token stop) {
+    return request(host,path,headers,body,stop);
+}
+std::string provider::agyEmail() {
     PCREDENTIALW cred{};
     if (!CredReadW(L"gemini:antigravity",CRED_TYPE_GENERIC,0,&cred)) return {};
     struct Release {
@@ -322,8 +327,7 @@ std::string agyEmail() {
         return address(Json::parse(blob)["id_token_email"]);
     } catch (const std::exception&) { return {}; }
 }
-}
-Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string (*cliEmail)(), int64_t (*epoch)()) {
+std::optional<Quota> provider::daemonQuota(std::stop_token stop) {
     const auto deadline = Clock::now()+std::chrono::seconds(14);
     for (const auto& f : hubs()) {
         if (stop.stop_requested() || Clock::now() >= deadline) break;
@@ -346,45 +350,25 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
                 summary["response"]["groups"].kind == Json::Array) return q;
         }
     }
-    if (stop.stop_requested()) return failed("Refresh cancelled");
-    if (provider::findCli(Provider::Antigravity).empty()) return failed("Open Antigravity or install agy");
-    const auto email = cliEmail();
-    const auto usage = provider::agyCommand(false,stop);
-    if (usage.empty()) { auto q = failed("Check agy login or connection"); q.email = email; return q; }
-    auto q = provider::parseUsage(Provider::Antigravity,Json::parse(usage));
-    q.email = email;
-    if (!q.error.empty()) return q;
-    static std::mutex gate;
-    static int64_t nextTier{};
-    static std::string cachedEmail, cachedTier;
-    std::scoped_lock lock(gate);
-    if (email != cachedEmail) { cachedEmail = email; cachedTier.clear(); nextTier = 0; }
-    if (manual || epoch() >= nextTier) {
-        nextTier = 0;
-        try {
-            auto reply = provider::agyCommand(true,stop);
-            if (!reply.empty()) {
-                auto session = Json::parse(reply);
-                if (session.kind == Json::Object) {
-                    cachedTier = provider::displayTier(session);
-                    nextTier = epoch()+21600;
-                }
-            }
-        } catch (const std::exception&) {}
-    }
-    q.tier = cachedTier;
-    return q;
+    return {};
 }
 namespace {
+std::wstring codexHeaders(const Json& auth) {
+    const auto token=auth["tokens"]["access_token"].text(), account=auth["tokens"]["account_id"].text();
+    if (!visibleAscii(token) || !visibleAscii(account)) return {};
+    return L"Authorization: Bearer "+wide(token)+L"\r\nChatGPT-Account-Id: "+wide(account);
+}
+Reply codexRequest(const std::wstring& headers,std::stop_token stop,provider::OAuthRequest send,bool details=false) {
+    if (headers.empty()) return {};
+    return send(L"chatgpt.com",details ? L"/backend-api/wham/rate-limit-reset-credits" : L"/backend-api/wham/usage",
+                headers,"",stop);
+}
 Reply usageRequest(Provider p, const Json& auth, std::stop_token stop, provider::OAuthRequest send, bool details=false) {
-    bool codex = p == Provider::Codex;
-    auto token = (codex ? auth["tokens"]["access_token"] : auth["claudeAiOauth"]["accessToken"]).text();
-    auto account = auth["tokens"]["account_id"].text();
-    if (!visibleAscii(token) || (codex && !visibleAscii(account))) return {};
-    auto headers = L"Authorization: Bearer " + wide(token) + L"\r\n";
-    headers += codex ? L"ChatGPT-Account-Id: " + wide(account) : L"anthropic-beta: oauth-2025-04-20";
-    return send(codex ? L"chatgpt.com" : L"api.anthropic.com", codex ?
-        (details ? L"/backend-api/wham/rate-limit-reset-credits" : L"/backend-api/wham/usage") : L"/api/oauth/usage",headers,"",stop);
+    if (p==Provider::Codex) return codexRequest(codexHeaders(auth),stop,send,details);
+    auto token=auth["claudeAiOauth"]["accessToken"].text();
+    if (!visibleAscii(token)) return {};
+    return send(L"api.anthropic.com",L"/api/oauth/usage",L"Authorization: Bearer "+wide(token)+
+                L"\r\nanthropic-beta: oauth-2025-04-20","",stop);
 }
 bool exchange(Provider p, Json& auth, std::stop_token stop, provider::OAuthRequest send) {
     const bool codex = p == Provider::Codex;
@@ -474,29 +458,52 @@ std::string localEmail(const Account& a, const fs::path& home) {
         return q.email;
     } catch (const std::exception&) { return {}; }
 }
-bool canImport(const Account& a) {
+bool provider::hasDefaultLogin(const Account& a) {
     try {
-        if (a.provider == Provider::Antigravity) {
-            for (const auto& path : hubs()) if (liveHub(path).kind == Json::Object) return true;
-            return !provider::findCli(a.provider).empty() && !agyEmail().empty();
-        }
         if (!(a == Account{a.provider,defaultProfile(a.provider)})) return false;
         return fs::is_regular_file(a.profile/credential(a.provider)) ||
                (a.provider == Provider::Claude && !histories().empty());
     } catch (const std::exception&) { return false; }
 }
-Quota fetchQuota(const Account& a, const fs::path& home, bool manual, std::stop_token stop) {
+bool hasDesktopProvider(Provider p) {
+    try {
+        if (p==Provider::Codex) {
+            auto path=defaultProfile(p)/L"auth.json";
+            return safePath(path) && fs::is_regular_file(path);
+        }
+        if (p==Provider::Antigravity) {
+            for (const auto& path : hubs()) if (liveHub(path).kind==Json::Object) return true;
+        }
+    } catch (const std::exception&) {}
+    return false;
+}
+Quota provider::fetchDesktopCodex(std::stop_token stop,OAuthRequest send) {
+    if (stop.stop_requested()) return failed("Refresh cancelled");
+    try {
+        const auto path=defaultProfile(Provider::Codex)/L"auth.json";
+        if (!safePath(path) || !fs::is_regular_file(path)) return failed("Open Codex to sign in");
+        const auto auth=parseFileBytes(readFile(path));
+        if (auth.kind!=Json::Object) return failed("Offline");
+        const auto headers=codexHeaders(auth);
+        if (headers.empty()) return failed("Open Codex to sign in");
+        auto response=codexRequest(headers,stop,send);
+        if (stop.stop_requested()) return failed("Refresh cancelled");
+        if (response.status==401) return failed("Open Codex to refresh");
+        if (response.status==429) return failed("Rate limited");
+        if (response.status<200 || response.status>=300 || response.data.kind!=Json::Object) return failed("Offline");
+        return parseUsage(Provider::Codex,response.data);
+    } catch (const std::exception&) { return failed("Offline"); }
+}
+Quota fetchDesktopQuota(Provider p,std::stop_token stop) {
     if (stop.stop_requested()) return failed("Refresh cancelled");
     Quota q;
-    try {
-        q = a.provider == Provider::Antigravity ? provider::fetchAntigravity(manual,stop,agyEmail) :
-            provider::fetchOAuth(a,home,stop,[](const wchar_t* host,const std::wstring& path,const std::wstring& headers,
-                                                const std::string& body,std::stop_token token) {
-                return request(host,path,headers,body,token);
-            });
+    if (p==Provider::Codex) q=provider::fetchDesktopCodex(stop,provider::httpsRequest);
+    else if (p==Provider::Antigravity) {
+        auto reply=provider::daemonQuota(stop);
         if (stop.stop_requested()) return failed("Refresh cancelled");
-        if (!q.fetched && q.error.empty()) q.fetched = nowSeconds();
-    } catch (const std::exception&) { q = failed("Check login or quota data"); }
-    if (!q.error.empty() && q.email.empty() && !stop.stop_requested()) q.email = localEmail(a,home);
+        if (!reply) return failed("Open Antigravity");
+        q=std::move(*reply);
+    } else return failed("Quota unavailable");
+    if (q.error.empty()) q.fetched=nowSeconds();
     return q;
 }
