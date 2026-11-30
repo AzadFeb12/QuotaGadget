@@ -55,6 +55,10 @@ void desktopProviderTests() {
     writeAtomic(auth,"{}");
     check(hasDesktopProvider(Provider::Codex) && provider::fetchDesktopCodex({},usage).error=="Open Codex to sign in" &&
         calls==0,"desktop presence and missing token");
+    const std::string refreshOnly=R"({"tokens":{"refresh_token":"synthetic"}})";
+    writeAtomic(auth,refreshOnly);
+    check(provider::fetchDesktopCodex({},usage).error=="Open Codex to sign in" && calls==0 &&
+        readFile(auth)==refreshOnly,"a refresh token alone triggers neither HTTP nor a credential write");
     writeAtomic(auth,"{");
     check(provider::fetchDesktopCodex({},usage).error=="Offline" && calls==0,"invalid credential JSON");
     const std::string original=R"({"tokens":{"access_token":"synthetic","account_id":"fixture","refresh_token":"unused"}})";
@@ -72,8 +76,9 @@ void desktopProviderTests() {
         nextResponse={status,{}};
         check(provider::fetchDesktopCodex({},usage).error==expected && correctRequest && calls==1,
             "desktop quota maps failed requests without retry or refresh");
+        check(readFile(auth)==original && fs::last_write_time(auth)==originalTime,
+            "desktop Codex leaves auth bytes and write time unchanged after each failed request");
     }
-    check(readFile(auth)==original && fs::last_write_time(auth)==originalTime,"desktop Codex leaves auth file untouched");
     const auto hub=fixture.path/L".gemini/antigravity/daemon/hub_fixture.json";
     auto info=Json::parse(R"({"pid":0,"csrfToken":"synthetic","httpPort":1})");
     writeAtomic(hub,info.dump());
@@ -81,6 +86,54 @@ void desktopProviderTests() {
     info.set("pid",Json::num(GetCurrentProcessId()));
     writeAtomic(hub,info.dump());
     check(hasDesktopProvider(Provider::Antigravity),"detect live registered daemon");
+}
+
+void minimalEditionRoundTripTests() {
+    Directory fixture;
+    Redirect user(L"USERPROFILE",fixture.path);
+    const auto file=fixture.path/L"accounts.json";
+    const std::string legacy=R"({"left":120,"top":40,"alwaysOnTop":false})";
+    writeAtomic(file,legacy);
+    const auto legacyConfig=loadConfig(file);
+    check(legacyConfig.rows.empty() && legacyConfig.left==120 && legacyConfig.top==40 && !legacyConfig.alwaysOnTop,
+        "shared loader opens the legacy Minimal document with no accounts key");
+    saveMinimalPosition(file,122,44);
+    const auto movedLegacy=loadConfig(file);
+    check(movedLegacy.rows.empty() && movedLegacy.left==122 && movedLegacy.top==44 && !movedLegacy.alwaysOnTop &&
+        movedLegacy.original["accounts"].kind==Json::Null, "legacy Minimal drag remains readable by Full");
+
+    const auto codexOwned=fixture.path/L"profiles/0123456789abcdef0123456789abcdef";
+    const auto claudeOwned=fixture.path/L"profiles/fedcba9876543210fedcba9876543210";
+    Config full;
+    full.left=120; full.top=40; full.alwaysOnTop=false;
+    full.collapsed=true; full.hidden=true; full.startWithWindows=true; full.theme="light";
+    full.rows={{{Provider::Codex,defaultProfile(Provider::Codex)},{}},
+               {{Provider::Codex,codexOwned},{}},
+               {{Provider::Claude,defaultProfile(Provider::Claude)},{}},
+               {{Provider::Claude,claudeOwned},{}},
+               {{Provider::Antigravity,{}},{}}};
+    full.original.set("futureRoot",Json::parse(R"({"nested":[1e900,false,null]})"));
+    saveConfig(file,full);
+    auto expected=Json::parse(readFile(file));
+    auto accounts=expected["accounts"];
+    accounts.items[1].set("futureProfile",Json::parse(R"({"keep":[true,"future"]})"));
+    accounts.items[3].set("futureProfile",Json::parse(R"([1.00e20,{"version":null}])"));
+    expected.set("accounts",std::move(accounts));
+    writeAtomic(file,expected.dump());
+
+    const auto minimal=loadConfig(file);
+    check(minimal.rows.size()==full.rows.size() && minimal.left==full.left && minimal.top==full.top,
+        "Minimal loads Full's multi-profile document before drag");
+    saveMinimalPosition(file,-12.5,72);
+    expected.set("left",Json::num(-12.5));
+    expected.set("top",Json::num(72));
+    const auto reopened=loadConfig(file);
+    check(reopened.left==-12.5 && reopened.top==72 && reopened.startWithWindows && reopened.collapsed &&
+        reopened.hidden && !reopened.alwaysOnTop && reopened.theme=="light", "Full reloads the saved position and preferences");
+    check(reopened.rows.size()==full.rows.size(), "Full reloads all local and owned profiles");
+    for (size_t i=0;i<full.rows.size();++i)
+        check(reopened.rows[i].account==full.rows[i].account,"provider, path and order survive Minimal's drag");
+    check(reopened.original.dump()==expected.dump(), "all root and nested account fields survive the edition round trip");
 }
 
 void minimalStorageTests() {

@@ -14,6 +14,7 @@ void providerLoginTests();
 void layoutTests();
 void minimalLayoutTests();
 void minimalStorageTests();
+void minimalEditionRoundTripTests();
 void desktopProviderTests();
 namespace {
 void check(bool condition,const char* failure) {
@@ -187,7 +188,8 @@ int main() {
         {"layout and hit testing",layoutTests},{"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
         {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},
         {"isolated provider login",providerLoginTests},{"Minimal radial layout",minimalLayoutTests},
-        {"shared Minimal settings",minimalStorageTests},{"read-only desktop providers",desktopProviderTests}};
+        {"shared Minimal settings",minimalStorageTests},{"Full and Minimal settings round trip",minimalEditionRoundTripTests},
+        {"read-only desktop providers",desktopProviderTests}};
     int failed=0;
     for (const auto& test:cases) {
         try {test.run(); std::printf("PASS %s\n",test.name);}
