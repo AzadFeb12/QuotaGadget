@@ -3,7 +3,7 @@
 #include <stop_token>
 
 Quota fetchQuota(const Account&, const fs::path& home, bool manual, std::stop_token);
-bool canImport(const Account&);
+bool canImport(const Account&, std::stop_token = {});
 std::string localEmail(const Account&, const fs::path& home);
 bool login(const Account&, const fs::path& home, std::stop_token);
 

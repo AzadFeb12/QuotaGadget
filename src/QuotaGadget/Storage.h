@@ -24,6 +24,9 @@ struct Config {
     std::optional<double> left, top;
     bool alwaysOnTop=true, startWithWindows=false, hidden=false;
     bool compact=false;
+    bool autoUpdateClis=true;
+    int64_t lastCliUpdateUtc{}, cliUpdateRetryUtc{};
+    unsigned cliUpdateRetryMask{};
     std::string theme="auto";
     Json original=Json::object();
     bool lightTheme(bool appsUseLightTheme) const {

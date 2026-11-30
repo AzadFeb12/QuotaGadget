@@ -1,6 +1,7 @@
 #include "AppSurface.h"
 #include "WindowCommon.h"
 #include "Providers.h"
+#include "CliUpdater.h"
 #include <windowsx.h>
 #include <commctrl.h>
 #include <algorithm>
@@ -11,7 +12,7 @@
 
 namespace {
 constexpr UINT finished=WM_APP+1, trayEvent=WM_APP+2, initialRefresh=WM_APP+3;
-constexpr UINT_PTR pollTimer=1, clockTimer=2, spinTimer=3, reorderTimer=4;
+constexpr UINT_PTR pollTimer=1, clockTimer=2, spinTimer=3, reorderTimer=4, cliTimer=5;
 constexpr wchar_t windowClass[]=L"QuotaGadget.Desktop.Cpp";
 constexpr wchar_t runKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -46,7 +47,7 @@ Account newAccount(Provider p,const fs::path& home) {
 bool sameEmail(const std::string& a,const std::string& b) {
     return !a.empty() && !b.empty() && CompareStringOrdinal(wide(a).c_str(),-1,wide(b).c_str(),-1,TRUE)==CSTR_EQUAL;
 }
-enum class Operation { Fetch, Add, Discover };
+enum class Operation { Fetch, Add, Discover, UpdateClis };
 struct Work {
     Operation op;
     Account account;
@@ -54,6 +55,8 @@ struct Work {
     std::vector<Account> found;
     bool success=false;
     bool manual=false, repeatManual=false;
+    bool fullCliPass=false;
+    cliUpdate::Summary cliSummary;
     std::jthread thread;
     Work(Operation task,Account a):op(task),account(std::move(a)) {}
 };
@@ -62,6 +65,7 @@ class Gadget {
     Options options;
     fs::path home,cache;
     Config config;
+    cliUpdate::Schedule cliSchedule;
     HWND hwnd{},tooltip{};
     UINT taskbar=RegisterWindowMessageW(L"TaskbarCreated");
     bool tray=false,lightTray=false,closing=false,firstLaunch=false;
@@ -203,6 +207,39 @@ class Gadget {
         for (auto& row:config.rows) fetch(row.account,manual);
         arrange();
     }
+    void scheduleClis() {
+        KillTimer(hwnd,cliTimer);
+        if (!options.isolated && config.autoUpdateClis && !view.updatingClis) {
+            const auto seconds=std::clamp<int64_t>(cliSchedule.due()-nowSeconds(),1,cliUpdate::interval);
+            SetTimer(hwnd,cliTimer,static_cast<UINT>(seconds*1000),nullptr);
+        }
+    }
+    void updateClis(bool manual) {
+        if (closing || options.isolated || view.updatingClis || (!manual && !config.autoUpdateClis)) return;
+        const auto now=nowSeconds();
+        const bool fullPass=manual || now>=cliSchedule.fullDue;
+        const auto targets=manual ? cliUpdate::all : cliSchedule.targets(now);
+        if (targets==cliUpdate::Targets{}) { scheduleClis(); return; }
+        try {
+            run(Operation::UpdateClis,{},[targets](Work& w,std::stop_token stop) {
+                w.cliSummary=cliUpdate::summarize(cliUpdate::run(targets,stop));
+                w.success=true;
+            });
+        } catch (...) {
+            view.cliUpdateStatus=L"Could not start CLI updates";
+            cliUpdate::Summary retry;
+            retry.busy=cliSchedule.pending;
+            cliSchedule.complete(now,fullPass,retry);
+            scheduleClis();
+            if (view.face==Face::Settings) arrange();
+            return;
+        }
+        jobs.back()->fullCliPass=fullPass;
+        view.updatingClis=true;
+        view.cliUpdateStatus=L"Checking for CLI updates…";
+        scheduleClis();
+        if (view.face==Face::Settings) arrange();
+    }
     void insert(const Account& a) {
         if (contains(a)) return;
         if (view.reorder.lifted()>=0 || (captured && pressed.action==Action::Account)) stopReorder();
@@ -227,7 +264,7 @@ class Gadget {
                     return sameEmail(current.empty()?entry.second:current,email);
                 });
             };
-            if (tryDefault && canImport(w.account) && !duplicate(w.account)) { w.success=!stop.stop_requested(); return; }
+            if (tryDefault && canImport(w.account,stop) && !duplicate(w.account)) { w.success=!stop.stop_requested(); return; }
             if (stop.stop_requested()) return;
             w.account=newAccount(w.account.provider,dir);
             w.success=login(w.account,dir,stop);
@@ -244,6 +281,19 @@ class Gadget {
         (*job)->thread.join();
         auto result=std::move(*job); jobs.erase(job);
         if (closing) { if (jobs.empty()) DestroyWindow(hwnd); return; }
+        if (result->op==Operation::UpdateClis) {
+            view.updatingClis=false;
+            view.cliUpdateStatus=result->success ? std::move(result->cliSummary.message) : L"CLI update check failed";
+            const auto now=nowSeconds();
+            cliSchedule.complete(now,result->fullCliPass,result->cliSummary);
+            config.cliUpdateRetryUtc=cliSchedule.retryDue;
+            config.cliUpdateRetryMask=cliSchedule.retryMask();
+            if (result->success && !result->cliSummary.allInUse) config.lastCliUpdateUtc=now;
+            save();
+            scheduleClis();
+            if (view.face==Face::Settings) arrange();
+            return;
+        }
         if (result->op==Operation::Discover) {
             for (auto& a:result->found) insert(a);
         } else if (result->op==Operation::Add) {
@@ -269,7 +319,7 @@ class Gadget {
         if (closing) return;
         closing=true;
         stopReorder();
-        for (UINT_PTR id:{pollTimer,clockTimer,spinTimer}) KillTimer(hwnd,id);
+        for (UINT_PTR id:{pollTimer,clockTimer,spinTimer,cliTimer}) KillTimer(hwnd,id);
         for (auto& job:jobs) job->thread.request_stop();
         ShowWindow(hwnd,SW_HIDE);
         if (jobs.empty()) DestroyWindow(hwnd);
@@ -356,6 +406,12 @@ class Gadget {
         case Action::ThemeAuto: case Action::ThemeDark: case Action::ThemeLight:
             config.theme=button.action==Action::ThemeDark?"dark":button.action==Action::ThemeLight?"light":"auto";
             save(); theme(); break;
+        case Action::AutoUpdateClis:
+            config.autoUpdateClis=!config.autoUpdateClis;
+            if (!save()) config.autoUpdateClis=!config.autoUpdateClis;
+            scheduleClis();
+            break;
+        case Action::UpdateClis: updateClis(true); return;
         case Action::Hide: visibility(false); return;
         case Action::Quit: close(); return;
         default: return;
@@ -441,7 +497,7 @@ class Gadget {
                 run(Operation::Discover,{},[](Work& w,std::stop_token stop) {
                     for (auto p:{Provider::Codex,Provider::Claude,Provider::Antigravity}) {
                         Account a{p,defaultProfile(p)};
-                        if (!stop.stop_requested() && canImport(a)) w.found.push_back(std::move(a));
+                        if (!stop.stop_requested() && canImport(a,stop)) w.found.push_back(std::move(a));
                     }
                 });
             }
@@ -450,6 +506,7 @@ class Gadget {
         case WM_TIMER:
             if (closing) return 0;
             if (wp==pollTimer) refresh(false);
+            else if (wp==cliTimer) updateClis(false);
             else if (wp==reorderTimer && animating) animationFrame(GetTickCount64());
             else if (wp==spinTimer) {view.spin=std::fmod(view.spin+14.4f,360.0f); arrange();}
             else if (wp==clockTimer) {arrange(); updateTray();}
@@ -533,9 +590,11 @@ class Gadget {
     }
 public:
     explicit Gadget(Options opt):options(std::move(opt)),home(options.config.parent_path()),cache(home/L"cache.json"),
-        config(loadConfig(options.config)) {
+        config(loadConfig(options.config)),
+        cliSchedule(nowSeconds(),config.lastCliUpdateUtc,config.cliUpdateRetryUtc,config.cliUpdateRetryMask) {
         firstLaunch=!fs::exists(options.config);
         loadCache(cache,config);
+        view.cliUpdateAvailable=!options.isolated;
     }
     int show(HINSTANCE module) {
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_WIN95_CLASSES}; InitCommonControlsEx(&controls);
@@ -566,6 +625,7 @@ public:
         }
         UpdateWindow(hwnd);
         SetTimer(hwnd,pollTimer,300000,nullptr); SetTimer(hwnd,clockTimer,30000,nullptr);
+        scheduleClis();
         PostMessageW(hwnd,initialRefresh,0,0);
         return windowMessageLoop();
     }

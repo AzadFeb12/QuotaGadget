@@ -8,7 +8,7 @@ $previewDir = if ($RenderPreviews) { $ExecutionContext.SessionState.Path.GetUnre
 [void](New-Item -ItemType Directory -Force $objDir, $dist)
 
 . "$PSScriptRoot\toolchain.ps1"
-& "$PSScriptRoot\icons.ps1"
+# Use the checked-in, losslessly compressed icon resources for the release.
 Push-Location $src
 try {
     & rc.exe /nologo "/fo$objDir\Gadget.res" Gadget.rc
@@ -36,13 +36,13 @@ $appFiles = @(Get-ChildItem $src -Filter '*.cpp' -File)
 $testFiles = @(Get-ChildItem (Join-Path $root 'tests') -Filter '*.cpp' -File)
 if (!$testFiles -or !(Test-Path "$src\AppWindow.cpp")) { throw 'Missing application or test source files' }
 $sources = ($appFiles + $testFiles).FullName
-$flags = @('/nologo','/std:c++20','/O1','/Os','/GL','/Gy','/MT','/EHsc','/GR-','/W4','/WX','/utf-8',
+$flags = @('/nologo','/std:c++20','/O1','/Oi','/GL','/Gy','/Gw','/MT','/EHsc','/GR-','/W4','/WX','/utf-8',
            '/DUNICODE','/D_UNICODE','/DNOMINMAX','/DWIN32_LEAN_AND_MEAN','/DNDEBUG',"/I$src")
-$link = @('/nologo','/MACHINE:X64','/LTCG','/OPT:REF','/OPT:ICF','/INCREMENTAL:NO','/WX','/MANIFEST:NO',
+$link = @('/nologo','/MACHINE:X64','/LTCG','/OPT:REF','/OPT:ICF=10','/INCREMENTAL:NO','/WX','/MANIFEST:NO',
           'd2d1.lib','dwrite.lib','d3d11.lib','dxgi.lib','dcomp.lib','windowscodecs.lib','dwmapi.lib',
           'winhttp.lib','comctl32.lib','uxtheme.lib','shell32.lib','advapi32.lib','user32.lib','gdi32.lib',
           'ole32.lib','uuid.lib')
-$shared = @('Json.obj','Storage.obj','Providers.obj','Cli.obj','Renderer.obj','Layout.obj','Gadget.res')
+$shared = @('Json.obj','Storage.obj','Providers.obj','Cli.obj','CliUpdater.obj','Renderer.obj','Layout.obj','Gadget.res')
 $appObjects = $shared + 'AppWindow.obj'
 $testObjects = $shared + @($testFiles | ForEach-Object { $_.BaseName + '.obj' })
 

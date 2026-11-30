@@ -1,4 +1,5 @@
 #include "Providers.h"
+#include "CliUpdater.h"
 #include "WinHandle.h"
 #include <objbase.h>
 #include <algorithm>
@@ -54,7 +55,22 @@ struct AttributeList {
         return UpdateProcThreadAttribute(list,0,PROC_THREAD_ATTRIBUTE_HANDLE_LIST,handles,sizeof(handles),nullptr,nullptr) != FALSE;
     }
 };
-enum class Mode { Usage, Login, Tier, Authenticate };
+enum class Mode { Usage, Login, Tier, Authenticate, Version, Update };
+using Clock = std::chrono::steady_clock;
+struct JobDrain {
+    HANDLE job;
+    bool updating;
+    bool completed = false;
+    ~JobDrain() {
+        if (!updating || completed) return;
+        if (!TerminateJobObject(job, 1)) return;
+        const auto until = Clock::now() + std::chrono::seconds(1);
+        JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+        while (Clock::now() < until &&
+               QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr) &&
+               info.ActiveProcesses) Sleep(10);
+    }
+};
 std::optional<Json> reply(std::string_view line, int id) {
     try {
         auto j = Json::parse(line);
@@ -73,9 +89,11 @@ bool sendLine(HANDLE pipe, std::string line) {
            sent == line.size();
 }
 std::optional<std::string> command(const fs::path& cli, Mode mode, const fs::path& cwd, Environment env,
-                                   const wchar_t* arguments, std::stop_token stop) {
-    if (cli.empty() || stop.stop_requested()) return std::nullopt;
+                                   const wchar_t* arguments, std::stop_token stop, Clock::time_point deadline = {}) {
+    if (cli.empty() || stop.stop_requested() || (deadline != Clock::time_point{} && Clock::now() >= deadline))
+        return std::nullopt;
     const bool acp = mode == Mode::Tier || mode == Mode::Authenticate;
+    const bool updating = mode == Mode::Version || mode == Mode::Update;
     auto exe = cli;
     auto cmd = L"\"" + exe.wstring() + L"\" " + arguments;
     if (_wcsicmp(cli.extension().c_str(),L".cmd") == 0) {
@@ -115,6 +133,7 @@ std::optional<std::string> command(const fs::path& cli, Mode mode, const fs::pat
         TerminateProcess(process.value,1);
         return std::nullopt;
     }
+    JobDrain drain{job.value, updating};
     if (ResumeThread(thread.value) == static_cast<DWORD>(-1)) return std::nullopt;
     in.close(); out.close(); errors.close();
     if (acp) {
@@ -124,18 +143,22 @@ std::optional<std::string> command(const fs::path& cli, Mode mode, const fs::pat
 
     std::string buffer;
     int expected = 1;
-    auto seconds = mode == Mode::Tier ? 15 : mode == Mode::Usage ? 90 : 600;
-    auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(seconds);
-    while (!stop.stop_requested() && std::chrono::steady_clock::now() < deadline) {
+    if (!updating) {
+        const auto seconds = mode == Mode::Tier ? 15 : mode == Mode::Usage ? 90 : 600;
+        deadline = Clock::now() + std::chrono::seconds(seconds);
+    }
+    while (!stop.stop_requested() && Clock::now() < deadline) {
         DWORD available{};
-        if (!PeekNamedPipe(reader.value,nullptr,0,nullptr,&available,nullptr) && GetLastError() != ERROR_BROKEN_PIPE)
-            return std::nullopt;
+        if (!PeekNamedPipe(reader.value,nullptr,0,nullptr,&available,nullptr)) {
+            if (GetLastError() != ERROR_BROKEN_PIPE) return std::nullopt;
+            available = 0;
+        }
         if (available) {
             char bytes[8192];
             DWORD n{};
             if (!ReadFile(reader.value,bytes,(std::min)(available,static_cast<DWORD>(sizeof(bytes))),&n,nullptr)) return std::nullopt;
-            if (mode != Mode::Login) {
-                if (buffer.size()+n > 4*1024*1024) return std::nullopt;
+            if (mode != Mode::Login && mode != Mode::Update) {
+                if (buffer.size()+n > (mode == Mode::Version ? 4096u : 4u*1024*1024)) return std::nullopt;
                 buffer.append(bytes,n);
             }
             if (acp) {
@@ -166,10 +189,21 @@ std::optional<std::string> command(const fs::path& cli, Mode mode, const fs::pat
             }
             continue;
         }
-        if (WaitForSingleObject(process.value,25) == WAIT_OBJECT_0) {
+        const auto wait = WaitForSingleObject(process.value,25);
+        if (wait == WAIT_FAILED) return std::nullopt;
+        if (wait == WAIT_OBJECT_0) {
             if (PeekNamedPipe(reader.value,nullptr,0,nullptr,&available,nullptr) && available) continue;
             DWORD code{};
             if (acp || !GetExitCodeProcess(process.value,&code) || code != 0) return std::nullopt;
+            if (updating) {
+                JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
+                if (!QueryInformationJobObject(job.value, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr))
+                    return std::nullopt;
+                if (info.ActiveProcesses) { Sleep(25); continue; }
+                // Descendants may have written output just before their final exit.
+                if (PeekNamedPipe(reader.value,nullptr,0,nullptr,&available,nullptr) && available) continue;
+                drain.completed = true;
+            }
             return buffer;
         }
     }
@@ -182,9 +216,7 @@ fs::path installed(const wchar_t* var, const wchar_t* relative) {
     auto path = root / relative;
     return fs::is_regular_file(path,ec) ? path : fs::path{};
 }
-}
-fs::path provider::findCli(Provider p) {
-    const std::wstring name = p == Provider::Codex ? L"codex" : p == Provider::Claude ? L"claude" : L"agy";
+fs::path onPath(const std::wstring& name) {
     auto dirs = variable(L"PATH");
     for (size_t pos = 0; pos < dirs.size();) {
         auto end = dirs.find(L';',pos);
@@ -199,6 +231,96 @@ fs::path provider::findCli(Provider p) {
         if (end == dirs.npos) break;
         pos = end+1;
     }
+    return {};
+}
+bool desktopManaged(const fs::path& cli) {
+    auto normalized = cli.lexically_normal();
+    const auto& path = normalized.make_preferred().native();
+    for (auto root : {fs::path(variable(L"LOCALAPPDATA")) / L"OpenAI/Codex",
+                      fs::path(variable(L"APPDATA")) / L"Claude"}) {
+        if (!root.is_absolute()) continue;
+        root = root.lexically_normal();
+        root.make_preferred();
+        const auto prefix = root.native() + L'\\';
+        if (path.size() > prefix.size() && CompareStringOrdinal(path.data(), static_cast<int>(prefix.size()),
+            prefix.c_str(), static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL) return true;
+    }
+    return false;
+}
+std::mutex& cliGate(Provider provider) {
+    static std::array<std::mutex, cliUpdate::providers.size()> gates;
+    return gates[static_cast<size_t>(provider)];
+}
+std::unique_lock<std::mutex> waitForCli(Provider provider, std::stop_token stop) {
+    std::unique_lock lock(cliGate(provider), std::defer_lock);
+    while (!stop.stop_requested() && !lock.try_lock()) Sleep(25);
+    return lock;
+}
+struct TierCache {
+    std::mutex gate;
+    int64_t next{};
+    std::string email, tier;
+    void invalidate() {
+        std::scoped_lock lock(gate);
+        next = 0;
+        tier.clear();
+    }
+};
+TierCache tierCache;
+
+cliUpdate::Result updateCli(Provider provider, std::stop_token stop, bool (*busy)(Provider)) {
+    using cliUpdate::Status;
+    const auto cli = provider::findCli(provider);
+    if (cli.empty()) return {Status::NotFound, {}, {}};
+    if (desktopManaged(cli)) return {Status::DesktopManaged, {}, {}};
+    std::unique_lock lock(cliGate(provider), std::try_to_lock);
+    if (!lock || busy(provider)) return {Status::SkippedInUse, {}, {}};
+    const auto deadline = Clock::now() + std::chrono::seconds(120);
+    const auto dir = cli.parent_path();
+    auto readVersion = [&] {
+        const auto output = command(cli, Mode::Version, dir, {}, L"--version", stop, deadline);
+        return output ? cliUpdate::parseVersion(provider, *output) : std::nullopt;
+    };
+    auto before = readVersion();
+    if (!before) return {Status::Failed, {}, {}};
+    auto updater = cli;
+    const wchar_t* arguments = L"update";
+    Environment env;
+    std::error_code error;
+    if (provider == Provider::Codex && _wcsicmp(cli.filename().c_str(), L"codex.cmd") == 0 &&
+        fs::is_regular_file(dir / L"node_modules/@openai/codex/bin/codex.js", error)) {
+        updater = onPath(L"npm");
+        if (updater.empty()) updater = installed(L"APPDATA", L"npm/npm.cmd");
+        if (updater.empty()) return {Status::Failed, std::move(*before), {}};
+        arguments = L"install -g @openai/codex@latest";
+        env[L"npm_config_prefix"] = dir.wstring();
+    }
+    if (busy(provider)) return {Status::SkippedInUse, std::move(*before), {}};
+    // A failed or cancelled agy update can still have replaced the binary.
+    if (provider == Provider::Antigravity) tierCache.invalidate();
+    if (!command(updater, Mode::Update, dir, std::move(env), arguments, stop, deadline))
+        return {Status::Failed, std::move(*before), {}};
+    auto after = readVersion();
+    if (!after) return {Status::Failed, std::move(*before), {}};
+    const auto order = cliUpdate::compareVersions(*after, *before);
+    return {order > 0 ? Status::Upgraded : order == 0 ? Status::UpToDate : Status::Failed,
+        std::move(*before), std::move(*after)};
+}
+}
+
+cliUpdate::Results cliUpdate::run(const Targets& targets, std::stop_token stop, bool (*busy)(Provider)) {
+    Results results;
+    for (size_t i = 0; i < targets.size() && !stop.stop_requested(); ++i) {
+        if (!targets[i]) continue;
+        try { results[i] = updateCli(providers[i], stop, busy); }
+        catch (const std::exception&) { results[i].status = Status::Failed; }
+    }
+    return results;
+}
+
+fs::path provider::findCli(Provider p) {
+    const wchar_t* name = p == Provider::Codex ? L"codex" : p == Provider::Claude ? L"claude" : L"agy";
+    if (auto found = onPath(name); !found.empty()) return found;
     if (p == Provider::Antigravity) return installed(L"LOCALAPPDATA",L"agy/bin/agy.exe");
     if (p == Provider::Codex) {
         auto path = installed(L"LOCALAPPDATA",L"OpenAI/Codex/bin/codex.exe");
@@ -234,7 +356,8 @@ std::string provider::agyCommand(bool tier, std::stop_token stop) {
 }
 bool login(const Account& a, const fs::path& home, std::stop_token stop) {
     try {
-        if (stop.stop_requested()) return false;
+        const auto lock = waitForCli(a.provider, stop);
+        if (stop.stop_requested() || !lock) return false;
         const auto cli = provider::findCli(a.provider);
         if (cli.empty()) return false;
         if (a.provider == Provider::Antigravity) {
@@ -262,9 +385,7 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
     auto q = provider::parseUsage(Provider::Antigravity,Json::parse(usage));
     q.email = email;
     if (!q.error.empty()) return q;
-    static std::mutex gate;
-    static int64_t nextTier{};
-    static std::string cachedEmail, cachedTier;
+    auto& [gate, nextTier, cachedEmail, cachedTier] = tierCache;
     std::scoped_lock lock(gate);
     if (email != cachedEmail) { cachedEmail = email; cachedTier.clear(); nextTier = 0; }
     if (manual || epoch() >= nextTier) {
@@ -284,9 +405,11 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
     return q;
 }
 
-bool canImport(const Account& a) {
-    if (a.provider!=Provider::Antigravity) return provider::hasDefaultLogin(a);
+bool canImport(const Account& a, std::stop_token stop) {
     try {
+        const auto lock = waitForCli(a.provider, stop);
+        if (stop.stop_requested() || !lock) return false;
+        if (a.provider!=Provider::Antigravity) return provider::hasDefaultLogin(a);
         return provider::hasDefaultLogin(a) ||
             (!provider::findCli(a.provider).empty() && !provider::agyEmail().empty());
     } catch (const std::exception&) { return false; }
@@ -297,6 +420,8 @@ Quota fetchQuota(const Account& a, const fs::path& home, bool manual, std::stop_
     if (stop.stop_requested()) return failed("Refresh cancelled");
     Quota q;
     try {
+        const auto lock = waitForCli(a.provider, stop);
+        if (stop.stop_requested() || !lock) return failed("Refresh cancelled");
         q = a.provider == Provider::Antigravity ? provider::fetchAntigravity(manual,stop,provider::agyEmail) :
             provider::fetchOAuth(a,home,stop);
         if (stop.stop_requested()) return failed("Refresh cancelled");

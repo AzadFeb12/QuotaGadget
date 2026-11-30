@@ -5,12 +5,14 @@
 enum class Face { Gadget, Settings };
 enum class Action { Surface, Refresh, Settings, ToggleCompact, Done, Account, Detail, Remove,
     AddCodex, AddClaude, AddAntigravity, Cancel, AlwaysOnTop, StartWithWindows,
-    ThemeAuto, ThemeDark, ThemeLight, Hide, Quit };
+    ThemeAuto, ThemeDark, ThemeLight, AutoUpdateClis, UpdateClis, Hide, Quit };
 
 struct View {
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
     std::wstring status;
+    std::wstring cliUpdateStatus;
+    bool updatingClis = false, cliUpdateAvailable = true;
     Reorder reorder;
     float spin = 0, scroll = 0, maxHeight = 960, maxWidth = 1920;
     int64_t now = 0;

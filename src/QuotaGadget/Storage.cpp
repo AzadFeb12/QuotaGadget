@@ -204,6 +204,11 @@ Config loadConfig(const fs::path& path) {
     c.startWithWindows=root["startWithWindows"].flag();
     c.compact=root["collapsed"].flag();
     c.hidden=root["hidden"].flag();
+    c.autoUpdateClis=root["autoUpdateClis"].flag(true);
+    c.lastCliUpdateUtc=timestamp(root["lastCliUpdateUtc"].text());
+    c.cliUpdateRetryUtc=timestamp(root["cliUpdateRetryUtc"].text());
+    const auto mask=root["cliUpdateRetryMask"].number();
+    if (mask>=1 && mask<=7 && mask==static_cast<unsigned>(mask)) c.cliUpdateRetryMask=static_cast<unsigned>(mask);
     auto theme=root["theme"].text();
     if (theme=="dark" || theme=="light") c.theme=theme;
     return c;
@@ -226,6 +231,10 @@ void saveConfig(const fs::path& path,Config& c) {
     root.set("collapsed",Json::boolean(c.compact));
     root.set("hidden",Json::boolean(c.hidden));
     root.set("theme",Json::str(c.theme));
+    root.set("autoUpdateClis",Json::boolean(c.autoUpdateClis));
+    root.set("lastCliUpdateUtc",c.lastCliUpdateUtc ? Json::str(isoTime(c.lastCliUpdateUtc)) : Json{});
+    root.set("cliUpdateRetryUtc",c.cliUpdateRetryUtc ? Json::str(isoTime(c.cliUpdateRetryUtc)) : Json{});
+    root.set("cliUpdateRetryMask",Json::num(c.cliUpdateRetryMask));
     writeAtomic(path,root.dump());
     c.original=std::move(root);
 }

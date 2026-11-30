@@ -286,6 +286,10 @@ struct Builder {
             region(r, actions[j]);
         }
     }
+    void toggle(float x, float y, bool on) {
+        box({x,y,32,18}, on ? Ink::Accent : Ink::Track, 9);
+        box({x + (on ? 16.0f : 3.0f),y+3,12,12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
+    }
     void settings() {
         text({15, 10, 150, 29}, L"Settings", 20, Ink::Primary, true);
         Rect done{219, 12, 52, 25};
@@ -331,15 +335,28 @@ struct Builder {
             const float cy = y + static_cast<float>(j * 34);
             text({25,cy,170,34}, j == 0 ? L"Always on top" : L"Start with Windows");
             const bool on = j == 0 ? cfg.alwaysOnTop : cfg.startWithWindows;
-            Rect toggle{228, cy + 8, 32, 18};
-            box(toggle, on ? Ink::Accent : Ink::Track, 9);
-            box({on ? 244.0f : 231.0f,cy + 11,12,12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
+            toggle(228, cy + 8, on);
             region({16,cy,254,34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
             box({25,cy + 33,235,1}, Ink::Divider);
         }
         segments(y+68, L"Theme", {L"Auto",L"Dark",L"Light"},
                  {Action::ThemeAuto,Action::ThemeDark,Action::ThemeLight}, cfg.theme == "light" ? 2 : cfg.theme == "dark" ? 1 : 0);
-        y += 110;
+        y += 113;
+        section(y, L"CLIs");
+        y += 25;
+        text({25,y,109,30}, L"Auto-update CLIs");
+        toggle(131, y+6, cfg.autoUpdateClis);
+        region({16,y,153,30}, Action::AutoUpdateClis, cfg.autoUpdateClis ? L"Auto-updates on" : L"Auto-updates off");
+        Rect update{177,y+2,83,26};
+        const bool canUpdate = v.cliUpdateAvailable && !v.updatingClis;
+        chip(update, v.updatingClis ? L"Updating…" : L"Update now", canUpdate ? Ink::Primary : Ink::Secondary);
+        if (canUpdate) region(update, Action::UpdateClis);
+        std::wstring status = v.cliUpdateStatus;
+        if (status.empty()) status = !v.cliUpdateAvailable ? L"Updates unavailable in isolated mode" :
+            cfg.autoUpdateClis ? L"Auto-updates every 12h" : L"Auto-updates off";
+        text({25,y+31,235,20}, status, 11, Ink::SecondaryText);
+        region({25,y+31,235,20}, Action::Detail, status);
+        y += 62;
         Rect hide{17,y,89,24}, quit{218,y,50,24};
         text(hide, L"Hide to tray", 11, Ink::SecondaryText); region(hide, Action::Hide);
         text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right); region(quit, Action::Quit);

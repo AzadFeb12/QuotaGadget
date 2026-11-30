@@ -15,6 +15,11 @@ void providerLoginTests();
 void layoutTests();
 void radialLayoutTests();
 void reorderTests();
+void cliVersionTests();
+void cliProcessTests();
+void cliScheduleTests();
+void cliUpdateCommandTests();
+void cliSettingsTests();
 namespace {
 void check(bool condition,const char* failure) {
     if (!condition) throw std::runtime_error(failure);
@@ -235,7 +240,9 @@ int main() {
         {"layout and hit testing",layoutTests},{"frameless DWM popup",windowChrome},
         {"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
         {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},
-        {"isolated provider login",providerLoginTests},{"radial layout",radialLayoutTests},{"animated Settings reorder",reorderTests}};
+        {"isolated provider login",providerLoginTests},{"radial layout",radialLayoutTests},{"animated Settings reorder",reorderTests},
+        {"CLI version precedence",cliVersionTests},{"CLI process matching",cliProcessTests},{"CLI update cadence",cliScheduleTests},
+        {"hidden CLI update commands and cancellation",cliUpdateCommandTests},{"CLI update settings",cliSettingsTests}};
     int failed=0;
     for (const auto& test:cases) {
         try {test.run(); std::printf("PASS %s\n",test.name);}
