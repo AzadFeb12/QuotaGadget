@@ -1,0 +1,140 @@
+#include "Storage.h"
+#include "WinHandle.h"
+#include <objbase.h>
+#include <algorithm>
+#include <cstdio>
+#include <thread>
+
+void providerTests();
+void layoutTests();
+namespace {
+void check(bool condition,const char* failure) {
+    if (!condition) throw std::runtime_error(failure);
+}
+template<class F> void rejects(F operation,const char* failure) {
+    try { operation(); } catch (const std::exception&) { return; }
+    throw std::runtime_error(failure);
+}
+struct Fixture {
+    fs::path root, config, profile;
+    Fixture() {
+        GUID id{}; wchar_t buffer[40]{};
+        check(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id,buffer,40),"fixture id");
+        root=fs::absolute(fs::temp_directory_path())/(std::wstring(L"quota-test-")+buffer);
+        check(fs::create_directory(root),"create fixture");
+        config=root/L"accounts.json";
+        profile=root/L"profiles"/L"0123456789abcdef0123456789abcdef";
+    }
+    ~Fixture() {std::error_code ignored; fs::remove_all(root,ignored);}
+};
+void jsonRoundTrip() {
+    auto doc=Json::parse(R"({"values":[null,true,false,-7.50e+21,"\u0000\n\uD83D\uDCAB"],"a":[]})");
+    auto encoded=doc.dump();
+    check(doc["values"].items[4].value==std::string("\0\n\xf0\x9f\x92\xab",6),"JSON escape decoding");
+    check(doc["values"].items[3].value=="-7.50e+21","unknown number precision");
+    check(Json::parse(encoded).dump()==encoded,"DOM round trip");
+}
+void invalidJson() {
+    for (auto* bad:{"01","1.","-.5","1E","null true","[1,]","{\"a\":1,}","\"\\udc00\"","\"\\ud800!\"","\"\xc0\x80\"","\"\xed\xa0\x80\""})
+        rejects([&]{Json::parse(bad);},"accepted malformed JSON");
+    rejects([]{ Json::parse(std::string(200,'[')+"null"+std::string(200,']')); },"depth limit");
+}
+void configRoundTrip() {
+    Fixture f;
+    Json legacy=Json::parse(R"({"accounts":[],"autoUpdateClis":true,"lastCliUpdateUtc":"2030-01-12T05:12:01Z","left":-28.25,"future":{"x":[0,1e900,"🎵"]}})");
+    Json a=Json::object();
+    a.set("provider",Json::str("codex")); a.set("profileDir",Json::str(utf8(f.profile.native()))); a.set("futureId",Json::str("keep"));
+    Json accounts=Json::array(); accounts.items.push_back(a);
+    accounts.items.push_back(Json::parse(R"({"provider":"antigravity","profileDir":""})"));
+    legacy.set("accounts",std::move(accounts));
+    writeAtomic(f.config,legacy.dump());
+    Config c=loadConfig(f.config);
+    check(c.theme=="auto" && c.alwaysOnTop && !c.hidden && c.left==-28.25 && !c.top,"legacy defaults");
+    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.collapsed=true;
+    saveConfig(f.config,c);
+    auto saved=Json::parse(readFile(f.config));
+    check(saved["future"].dump()==legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
+        saved["lastCliUpdateUtc"].value==legacy["lastCliUpdateUtc"].value,"preserve unknown settings");
+    check(saved["accounts"].items[1]["futureId"].text()=="keep" && loadConfig(f.config).rows[0].account.provider==Provider::Antigravity,"nested data follows reordered account");
+    check(loadConfig(f.config).collapsed && loadConfig(f.config).theme=="light","saved view preferences");
+}
+void invalidProfile() {
+    Fixture f;
+    check(ownedProfile(f.root,f.profile),"fresh owned profile");
+    check(!ownedProfile(f.root,f.root/L"unrelated"/f.profile.filename()),"reject external directory");
+    check(!ownedProfile(f.root,f.root/L"profiles"/L"default"),"reject non-GUID directory");
+    auto dir=f.root/L"profiles"; fs::create_directory(dir);
+    auto external=f.root/L"external"; fs::create_directory(external);
+    if (CreateSymbolicLinkW(f.profile.c_str(),external.c_str(),SYMBOLIC_LINK_FLAG_DIRECTORY|SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+        check(!ownedProfile(f.root,f.profile) && !safePath(f.profile/L"auth.json"),"refuse linked ancestor");
+        RemoveDirectoryW(f.profile.c_str());
+    }
+    writeAtomic(f.config,R"({"accounts":[{"provider":"antigravity","profileDir":"unexpected"}]})");
+    rejects([&]{loadConfig(f.config);},"refuse malformed local provider path");
+}
+void cacheCompatibility() {
+    Fixture f;
+    auto path=f.root/L"cache.json";
+    Config c; c.rows.push_back({{Provider::Antigravity,{}},{}});
+    writeAtomic(path,R"([{"Account":{"Provider":2,"ProfileDir":""},"Windows":[{"Name":"Gemini Week","UsedPercent":40.5,"ResetsAt":"2030-01-02T01:00:00.1234567+01:00"}],"Tier":"Ultra","Email":"demo@example.com","FetchedAt":"2030-01-01T00:00:00Z","Resets":{"Count":1,"Expiries":["2030-01-21T00:00:00Z"]}}])");
+    loadCache(path,c); const auto& q=c.rows[0].quota;
+    check(q.tier=="Ultra" && q.fetched==1893456000 && q.windows.size()==1 && q.windows[0].reset==1893542400 &&
+        q.expiries.size()==1 && q.resets==1,"read legacy cache");
+    check(!stale(q,q.fetched+900) && stale(q,q.fetched+901),"fifteen minute freshness");
+    saveCache(path,c);
+    auto written=Json::parse(readFile(path));
+    check(written.items.at(0)["Account"]["Provider"].number(-1)==2 && written.items[0]["Account"]["ProfileDir"].kind==Json::String,"legacy cache write shape");
+    written.items[0].set("Account",Json::parse(R"({"provider":"antigravity","profileDir":""})"));
+    writeAtomic(path,written.dump()); c.rows[0].quota={}; loadCache(path,c);
+    check(c.rows[0].quota.email=="demo@example.com","read camel-case cache account");
+    c.rows.clear(); saveCache(path,c); check(Json::parse(readFile(path)).items.empty(),"evict deleted accounts");
+}
+void atomicWrite() {
+    Fixture f;
+    writeAtomic(f.config,"previous");
+    {
+        WinHandle lock(CreateFileW(f.config.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr));
+        check(lock.value!=INVALID_HANDLE_VALUE,"fixture lock");
+        rejects([&]{writeAtomic(f.config,"overwrite");},"replacement must honor sharing");
+    }
+    check(readFile(f.config)=="previous","failed replace kept old data");
+    check(std::distance(fs::directory_iterator(f.root),fs::directory_iterator{})==1,"clean failed temporary");
+    std::exception_ptr failure;
+    std::thread another([&]{try {writeAtomic(f.config,std::string(64000,'a'));} catch(...){failure=std::current_exception();}});
+    writeAtomic(f.config,std::string(64000,'b')); another.join();
+    if (failure) std::rethrow_exception(failure);
+    auto data=readFile(f.config);
+    check(data==std::string(64000,'a') || data==std::string(64000,'b'),"concurrent writes keep one complete result");
+}
+void timestampsAndLabels() {
+    check(isoTime(timestamp("2030-01-01T01:01:45.123+01:00"))=="2030-01-01T00:01:45Z","offset timestamp");
+    check(timestamp("2030-02-30T10:00:00Z")==0 && timestamp("2030-02-01T10:00:00+2:00")==0,"reject invalid time");
+    Config c;
+    Row first{{Provider::Codex,{}},{}}; first.quota.email="Studio@example.com";
+    c.rows.push_back(first);
+    check(shortLabel(c.rows,0)=="Studio","unique local-part label");
+    Row second{{Provider::Claude,{}},{}}; second.quota.email="studio@work.dev";
+    c.rows.push_back(second);
+    check(shortLabel(c.rows,0)=="Studio@example.com" && shortLabel(c.rows,1)=="studio@work.dev","ambiguous local parts");
+}
+void themePreference() {
+    Config c;
+    check(c.lightTheme(true) && !c.lightTheme(false),"Auto follows app theme");
+    c.theme="dark"; check(!c.lightTheme(true),"Dark overrides light system");
+    c.theme="light"; check(c.lightTheme(false),"Light overrides dark system");
+}
+}
+int main() {
+    struct Case {const char* name; void (*run)();};
+    const Case cases[]={{"JSON round trip",jsonRoundTrip},{"malformed JSON",invalidJson},{"settings compatibility",configRoundTrip},
+        {"profile validation",invalidProfile},{"cache compatibility",cacheCompatibility},{"atomic persistence",atomicWrite},
+        {"display data",timestampsAndLabels},{"theme preference",themePreference},
+        {"layout and hit testing",layoutTests},{"provider behavior",providerTests}};
+    int failed=0;
+    for (const auto& test:cases) {
+        try {test.run(); std::printf("PASS %s\n",test.name);}
+        catch (const std::exception& e) {std::printf("FAIL %s (%s)\n",test.name,e.what()); ++failed;}
+    }
+    std::printf("%zu test groups, %d failed\n",std::size(cases),failed);
+    return failed?1:0;
+}

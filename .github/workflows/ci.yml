@@ -2,10 +2,10 @@ name: Windows CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v1-cpp]
     tags: ['v*']
   pull_request:
-    branches: [main]
+    branches: [main, v1-cpp]
   workflow_dispatch:
 
 permissions:
@@ -16,17 +16,16 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: 8.0.x
-      - run: dotnet build -c Release -warnaserror
-      - run: dotnet test -c Release --no-build --filter "Category!=Interactive"
-      - run: dotnet publish src/QuotaGadget -c Release -r win-x64 -o dist -warnaserror
+      - name: Build, test and render with x64 MSVC
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          powershell -NoProfile -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\v1-previews
       - uses: actions/upload-artifact@v4
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           name: win-x64
-          path: dist/QuotaGadget.exe
+          path: dist-v1/QuotaGadget.exe
           if-no-files-found: error
 
   release:
