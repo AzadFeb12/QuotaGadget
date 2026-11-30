@@ -63,7 +63,6 @@ class AppSurface {
         if (SUCCEEDED(hr)) hr=composition->CreateVisual(&visual);
         if (SUCCEEDED(hr)) hr=visual->SetContent(chain.Get());
         if (SUCCEEDED(hr)) hr=target->SetRoot(visual.Get());
-        if (SUCCEEDED(hr)) hr=composition->Commit();
         return hr;
     }
     HRESULT buffers(HWND hwnd,UINT w,UINT h,float dpi) {
@@ -100,13 +99,15 @@ class AppSurface {
     }
 public:
     ~AppSurface() { releaseDevice(); }
-    bool paint(HWND hwnd,const Layout& layout,UINT dpi) {
+    bool paint(HWND hwnd,const Layout& layout,UINT dpi,bool commit=false) {
         if (!factory && FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,factory.GetAddressOf()))) return false;
         RECT rect{};
         GetClientRect(hwnd,&rect);
         if (rect.right<=0 || rect.bottom<=0) return true;
         for (int attempt=0;attempt<2;++attempt) {
-            HRESULT hr=buffers(hwnd,static_cast<UINT>(rect.right),static_cast<UINT>(rect.bottom),static_cast<float>(dpi));
+            const auto w=static_cast<UINT>(rect.right), h=static_cast<UINT>(rect.bottom);
+            const bool newBuffers=width!=w || height!=h;
+            HRESULT hr=buffers(hwnd,w,h,static_cast<float>(dpi));
             if (SUCCEEDED(hr)) {
                 ID2D1RenderTarget* rt=layered ? static_cast<ID2D1RenderTarget*>(software.Get()) : screen.Get();
                 rt->SetDpi(static_cast<float>(dpi),static_cast<float>(dpi));
@@ -115,6 +116,7 @@ public:
                 HRESULT end=rt->EndDraw();
                 if (SUCCEEDED(hr)) hr=end;
                 if (SUCCEEDED(hr) && !layered) hr=chain->Present(1,0);
+                if (SUCCEEDED(hr) && !layered && (commit || newBuffers)) hr=composition->Commit();
                 if (SUCCEEDED(hr) && layered) {
                     POINT origin{}; SIZE size{rect.right,rect.bottom}; BLENDFUNCTION blend{AC_SRC_OVER,0,255,AC_SRC_ALPHA};
                     if (!UpdateLayeredWindow(hwnd,nullptr,nullptr,&size,memory,&origin,0,&blend,ULW_ALPHA)) hr=E_FAIL;

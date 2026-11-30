@@ -80,13 +80,13 @@ void configRoundTrip() {
     writeAtomic(f.config,legacy.dump());
     Config c=loadConfig(f.config);
     check(c.theme=="auto" && c.alwaysOnTop && !c.hidden && c.left==-28.25 && !c.top,"legacy defaults");
-    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.setSkin(Skin::Pill);
+    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.skin=Skin::Radial;
     saveConfig(f.config,c);
     auto saved=Json::parse(readFile(f.config));
     check(saved["future"].dump()==legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
         saved["lastCliUpdateUtc"].value==legacy["lastCliUpdateUtc"].value,"preserve unknown settings");
     check(saved["accounts"].items[1]["futureId"].text()=="keep" && loadConfig(f.config).rows[0].account.provider==Provider::Antigravity,"nested data follows reordered account");
-    check(loadConfig(f.config).skin==Skin::Pill && loadConfig(f.config).theme=="light","saved view preferences");
+    check(loadConfig(f.config).skin==Skin::Radial && loadConfig(f.config).theme=="light","saved view preferences");
     for (auto theme : {"auto","dark","light","unknown"}) {
         saved.set("theme",Json::str(theme));
         writeAtomic(f.config,saved.dump());
@@ -99,32 +99,27 @@ void skinCompatibility() {
     struct Example { const char* document; Skin skin; const char* serialized; };
     for (const auto& example : {
         Example{R"({})",Skin::Card,"card"},
-        Example{R"({"collapsed":true})",Skin::Pill,"pill"},
-        Example{R"({"skin":null,"collapsed":true})",Skin::Pill,"pill"},
+        Example{R"({"collapsed":true})",Skin::Card,"card"},
+        Example{R"({"skin":null,"collapsed":true})",Skin::Card,"card"},
         Example{R"({"skin":"card","collapsed":true})",Skin::Card,"card"},
-        Example{R"({"skin":"radial","collapsed":true})",Skin::Radial,"radial"},
-        Example{R"({"skin":"pill","collapsed":false})",Skin::Pill,"pill"},
+        Example{R"({"skin":"radial","collapsed":true})",Skin::Card,"card"},
+        Example{R"({"skin":"radial","collapsed":false})",Skin::Radial,"radial"},
+        Example{R"({"skin":"pill","collapsed":false})",Skin::Card,"card"},
         Example{R"({"skin":"unknown","collapsed":true})",Skin::Card,"card"}}) {
         auto fixture=Json::parse(example.document);
         fixture.set("future",Json::parse(R"({"layout":["keep",42]})"));
+        fixture.set("accounts",Json::parse(R"([{"provider":"antigravity","profileDir":"","futureId":"keep"}])"));
         writeAtomic(f.config,fixture.dump());
         Config c=loadConfig(f.config);
-        check(c.skin==example.skin && c.lastExpandedSkin==(example.skin==Skin::Radial ? Skin::Radial : Skin::Card),
-              "load skin and expanded preference from legacy and explicit settings");
+        check(c.skin==example.skin && c.rows.size()==1 && c.rows.front().account.provider==Provider::Antigravity,
+              "load the expected skin and account from legacy and explicit settings");
         saveConfig(f.config,c);
         const auto saved=Json::parse(readFile(f.config));
-        check(saved["skin"].text()==example.serialized && saved["collapsed"].kind==Json::Boolean &&
-              saved["collapsed"].flag()==(example.skin==Skin::Pill),"save synchronized skin and legacy collapsed flag");
-        check(saved["future"].dump()==fixture["future"].dump(),"skin save preserves unknown settings");
+        check(saved["skin"].text()==example.serialized && saved["collapsed"].kind==Json::Null,
+              "save only an active skin and clear the legacy flag");
+        check(saved["future"].dump()==fixture["future"].dump() && saved["accounts"].dump()==fixture["accounts"].dump(),
+              "skin save preserves accounts and unknown settings");
         check(loadConfig(f.config).skin==example.skin,"reload the saved skin");
-    }
-    Config c;
-    for (Skin expanded : {Skin::Radial,Skin::Card}) {
-        c.setSkin(expanded);
-        c.setSkin(Skin::Pill);
-        check(c.skin==Skin::Pill && c.lastExpandedSkin==expanded,"collapsing remembers the expanded skin");
-        c.setSkin(c.lastExpandedSkin);
-        check(c.skin==expanded,"expanding the pill restores the most recent expanded skin");
     }
 }
 void windowChrome() {

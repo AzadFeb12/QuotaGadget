@@ -65,22 +65,23 @@ void renderedInkContrast(bool light) {
         return bgra;
     };
     config.rows={{{Provider::Codex,{}},{}},{{Provider::Claude,{}},{}},{{Provider::Antigravity,{}},{}}};
-    for (Skin skin : {Skin::Card,Skin::Radial,Skin::Pill}) {
-        config.setSkin(skin);
+    for (Skin skin : {Skin::Card,Skin::Radial}) {
+        config.skin=skin;
         const auto gadget=makeLayout(config,view);
         require(gadget.cards.empty() && std::none_of(gadget.regions.begin(),gadget.regions.end(),
             [](const Region& region) { return region.hit.action==Action::Account; }),
             "all gadget skins leave account reordering to Settings");
     }
-    constexpr std::array<std::pair<Face,Skin>,4> surfaces{{
+    constexpr std::array<std::pair<Face,Skin>,3> surfaces{{
         {Face::Gadget,Skin::Card}, {Face::Gadget,Skin::Radial},
-        {Face::Gadget,Skin::Pill}, {Face::Settings,Skin::Card}
+        {Face::Settings,Skin::Card}
     }};
     for (const auto& [face,skin] : surfaces) {
-        config.setSkin(skin);
+        config.skin=skin;
         view.face=face;
         view.maxHeight=400;
         const auto surface=makeLayout(config,view);
+        require(surface.width==286,"Card, Radial and Settings share a 286 DIP width");
         const int right=static_cast<int>(surface.width*2)-1, bottom=static_cast<int>(surface.height*2)-1;
         target->BeginDraw();
         target->Clear(D2D1::ColorF(0,0.f));
@@ -118,6 +119,7 @@ void radialLayoutTests() {
         {{Provider::Claude,{}},{}}, {{Provider::Codex,{}},{}},
         {{Provider::Antigravity,{}},{}}, {{Provider::Codex,{}},{}}
     };
+    cfg.rows[0].quota.tier="Max";
     cfg.rows[0].quota.windows={{"Week",62,now+6*86400+23*3600},{"5h",14,now+4*3600+48*60}};
     cfg.rows[1].quota.error="Sign in to see quota";
     cfg.rows[2].quota.windows={{"Claude/GPT 5h",99,now+42},{"Gemini Week",0,now+42*60},
@@ -126,8 +128,8 @@ void radialLayoutTests() {
     cfg.rows[3].quota.windows={{"5h",100,now+30}};
     View view; view.now=now;
     const auto layout=makeLayout(cfg,view);
-    require(layout.width>=160 && layout.width<=184 && layout.cornerRadius==16 && layout.cards.empty(),
-        "compact radial surface without reorder targets");
+    require(layout.width==286 && layout.cornerRadius==16 && layout.cards.empty(),
+        "Radial shares Card width and keeps reorder in Settings");
     std::vector<Item> arcs,icons,dividers;
     for (const auto& e : layout.items) {
         if (e.mark==Mark::Arc) arcs.push_back(e);
@@ -153,12 +155,19 @@ void radialLayoutTests() {
     }), "one hairline between adjacent accounts");
     const auto& longReset=textItem(layout,L"6d23h");
     const auto& week=textItem(layout,L"38%");
+    const auto& lastPercent=textItem(layout,L"0%");
     require(longReset.mono && longReset.align==Align::Right && longReset.rect.w>=35 && week.bold && week.mono &&
         week.rect.y==longReset.rect.y && week.rect.x+week.rect.w<longReset.rect.x &&
-        textItem(layout,L"0%").rect.y==textItem(layout,L"<1m").rect.y, "right-aligned metrics include full countdowns");
+        std::any_of(layout.items.begin(),layout.items.end(),[&](const Item& item) {
+            return item.text==L"<1m" && item.rect.y==lastPercent.rect.y && item.rect.x==longReset.rect.x;
+        }), "right-aligned metrics include full countdowns");
     require(textItem(layout,L"Sign in to see quota").ink==Ink::SecondaryText &&
         textItem(layout,L"Claude/GPT").rect.y==textItem(layout,L"1%").rect.y &&
+        textItem(layout,L"1%").rect.x==textItem(layout,L"100%").rect.x &&
         textItem(layout,L"88%").rect.y>textItem(layout,L"1%").rect.y, "provider error and both secondary pool windows");
+    require(textItem(layout,L"Max").rect.x==textItem(layout,L"Claude").rect.x &&
+        textItem(layout,L"second").rect.x>icons.back().rect.x+icons.back().rect.w,
+        "tier and short account name fit beside the provider gauge");
     auto lastTip=layout.hit(27,icons.back().rect.y+8);
     require(lastTip.action==Action::Detail && lastTip.index==3 && lastTip.tip.starts_with(L"second@example.test") &&
         lastTip.tip.find(L"Resets ")!=lastTip.tip.npos,"account identity and absolute reset timestamp");
@@ -172,12 +181,17 @@ void radialLayoutTests() {
             hovered.hit(control.rect.x+control.rect.w/2,control.rect.y+control.rect.h/2).action==control.hit.action,
             "visible controls have priority and do not cover first-row metrics");
     }
-    require(hovered.hit(167,16).action==Action::Refresh && hovered.hit(167,37).action==Action::Settings,
+    require(hovered.hit(270,16).action==Action::Refresh && hovered.hit(270,37).action==Action::Settings,
         "both radial actions accessible");
+    require(layout.skinOnDoubleClick(270,16,cfg.skin,view.face)==Skin::Card &&
+        hovered.skinOnDoubleClick(27,icons.back().rect.y+8,cfg.skin,view.face)==Skin::Card &&
+        !hovered.skinOnDoubleClick(270,16,cfg.skin,view.face) &&
+        !hovered.skinOnDoubleClick(270,37,cfg.skin,view.face),
+        "Radial switches to Card across its surface while hover controls keep their actions");
     view.maxHeight=100; view.scroll=9999;
     const auto scrolled=makeLayout(cfg,view);
     require(scrolled.height==100 && scrolled.scroll==scrolled.maxScroll && scrolled.hit(27,77).index==3 &&
-        scrolled.hit(167,16).action==Action::Refresh, "long account lists scroll under stationary hover controls");
+        scrolled.hit(270,16).action==Action::Refresh, "long account lists scroll under stationary hover controls");
 
     cfg.rows={cfg.rows[2]}; cfg.rows[0].quota.windows={{"Claude/GPT",44,now+60}};
     view.scroll=0;

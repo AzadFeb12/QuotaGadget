@@ -21,9 +21,15 @@ void layoutTests() {
     cfg.rows.push_back({{Provider::Antigravity,{}},ag});
     View view; view.now=35000;
     auto layout=makeLayout(cfg,view);
-    require(layout.hit(203,21).action==Action::Refresh && layout.hit(259,21).action==Action::Settings,
+    require(layout.hit(231,21).action==Action::Refresh && layout.hit(259,21).action==Action::Settings,
         "quota header hit targets");
-    require(layout.hit(215,21).action==Action::Surface,"button boundary");
+    require(layout.hit(218,21).action==Action::Surface && std::count_if(layout.regions.begin(),layout.regions.end(),
+        [](const Region& r) { return !r.clipped; })==2, "Card has exactly two header buttons");
+    require(layout.skinOnDoubleClick(40,21,cfg.skin,view.face)==Skin::Radial &&
+        !layout.skinOnDoubleClick(231,21,cfg.skin,view.face) &&
+        !layout.skinOnDoubleClick(259,21,cfg.skin,view.face) &&
+        !layout.skinOnDoubleClick(49,60,cfg.skin,view.face),
+        "only the Card header surface switches skins on double-click");
     require(layout.hit(49,60).tip==L"studio@example.com" && layout.hit(49,60).action==Action::Detail &&
         !hasAction(layout, Action::Account), "account label exposes identity without capturing reorder");
     require(layout.hit(248,65).tip.find(L"Expires ")!=std::wstring::npos,"credit expiry tooltip");
@@ -39,9 +45,17 @@ void layoutTests() {
         "Settings exposes consecutive resting slots in config order");
     require(layout.hit(253,300).action!=Action::Remove &&
         hasAction(layout,Action::AlwaysOnTop) && hasAction(layout,Action::StartWithWindows) &&
-        hasAction(layout,Action::SkinCard) && hasAction(layout,Action::SkinRadial) && hasAction(layout,Action::SkinPill) &&
+        hasAction(layout,Action::SkinCard) && hasAction(layout,Action::SkinRadial) &&
         hasAction(layout,Action::ThemeAuto) && hasAction(layout,Action::ThemeDark) && hasAction(layout,Action::ThemeLight),
         "Settings prefers distinct control hit regions");
+    const auto skinLabel=std::find_if(layout.items.begin(),layout.items.end(),[](const Item& i) {return i.text==L"Skin";});
+    require(skinLabel!=layout.items.end(),"Settings labels the Skin row");
+    const float skinY=skinLabel->rect.y+skinLabel->rect.h/2;
+    require(layout.hit(140,skinY).action==Action::SkinCard && layout.hit(220,skinY).action==Action::SkinRadial &&
+        std::count_if(layout.regions.begin(),layout.regions.end(),[&](const Region& r) {
+            return r.rect.contains(r.rect.x,skinY);
+        })==2, "Skin has exactly two buttons");
+    require(!layout.skinOnDoubleClick(40,21,cfg.skin,view.face),"Settings does not switch skins on double-click");
     require(!hasAction(layout,Action::AddAntigravity) && hasAction(layout,Action::AddClaude),"singleton add availability");
     view.reorder.begin(cfg.rows.size(),0);
     view.reorder.move(53,17,1000);
@@ -58,17 +72,10 @@ void layoutTests() {
     require(hasAction(layout,Action::Cancel) && !hasAction(layout,Action::AddCodex),"sign-in cancellation target");
     require(layout.hit(245,23).action==Action::Done && layout.hit(246,layout.height-24).action==Action::Quit,
         "scrolled viewport keeps header and footer accessible");
-    view.face=Face::Gadget; cfg.skin=Skin::Pill; view.maxWidth=138;
-    layout=makeLayout(cfg,view);
-    require(layout.height==36 && layout.cornerRadius==18 && layout.width==138 && layout.maxScroll>0 &&
-        !hasAction(layout,Action::Account),"bounded pill with exclusively surface and control targets");
-    require(layout.hit(16,19).tip.find(L"Claude/GPT Week")!=std::wstring::npos,"compact pool details after scroll");
-    require(layout.hit(120,18).action==Action::Collapse,"compact expand");
+    view.face=Face::Gadget;
     view.now+=901;
-    layout=makeLayout(cfg,view);
-    require(layout.hit(16,19).tip.find(L"Cached quota")!=std::wstring::npos,"stale summary indicates cached data");
     cfg.rows[0].quota.email="あおい・ソフトウェア開発チーム・国際アカウント@example.com";
-    cfg.skin=Skin::Card; view.scroll=0;
+    view.scroll=0;
     layout=makeLayout(cfg,view);
     require(layout.hit(53,64).tip.starts_with(wide(cfg.rows[0].quota.email)),
         "full Unicode identity remains available when label is clipped");

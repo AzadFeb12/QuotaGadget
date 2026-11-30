@@ -5,7 +5,7 @@
 #include <cstdint>
 namespace fs = std::filesystem;
 enum class Provider { Codex, Claude, Antigravity };
-enum class Skin { Card, Radial, Pill };
+enum class Skin { Card, Radial };
 struct Account {
     Provider provider{};
     fs::path profile;
@@ -24,13 +24,9 @@ struct Config {
     std::vector<Row> rows;
     std::optional<double> left, top;
     bool alwaysOnTop=true, startWithWindows=false, hidden=false;
-    Skin skin=Skin::Card, lastExpandedSkin=Skin::Card;
+    Skin skin=Skin::Card;
     std::string theme="auto";
     Json original=Json::object();
-    void setSkin(Skin value) {
-        skin=value;
-        if (value!=Skin::Pill) lastExpandedSkin=value;
-    }
     bool lightTheme(bool appsUseLightTheme) const {
         return theme=="light" || (theme=="auto" && appsUseLightTheme);
     }

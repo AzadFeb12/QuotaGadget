@@ -65,10 +65,14 @@ try {
         [void](New-Item -ItemType Directory -Force $previewDir)
         $previewArgs = '--render-previews "' + $previewDir.TrimEnd('\') + '"'
         Run-Program $exe $previewArgs
-        foreach ($name in 'dark-card','dark-radial','dark-pill','dark-settings',
-                           'light-card','light-radial','light-pill','light-settings','icon-b1-sheet') {
+        foreach ($name in 'dark-card','dark-radial','dark-settings',
+                           'light-card','light-radial','light-settings','icon-b1-sheet') {
             if (!(Test-Path -LiteralPath (Join-Path $previewDir "$name.png"))) { throw "Missing preview $name.png" }
         }
-        Write-Host "Rendered nine PNGs in $previewDir"
+        foreach ($name in 'dark-pill','light-pill') {
+            $retiredPreview = Join-Path $previewDir "$name.png"
+            if (Test-Path -LiteralPath $retiredPreview -PathType Leaf) { Remove-Item -LiteralPath $retiredPreview }
+        }
+        Write-Host "Rendered seven PNGs in $previewDir"
     }
 } finally { Pop-Location }

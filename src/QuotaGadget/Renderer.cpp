@@ -51,7 +51,7 @@ D2D1_COLOR_F color(Ink ink, bool light) {
     case Ink::SecondaryText: return light ? ColorF(0x0f172a, .69f) : ColorF(0xffffff, .52f);
     case Ink::Divider:   return ColorF(light ? 0x0f172a : 0xffffff, .07f);
     case Ink::Elevated:  return ColorF(0xffffff, light ? .92f : .15f);
-    case Ink::Pill:      return light ? ColorF(0x0f172a, .06f) : ColorF(0xffffff, .08f);
+    case Ink::Tonal:     return light ? ColorF(0x0f172a, .06f) : ColorF(0xffffff, .08f);
     case Ink::Track:     return light ? ColorF(0x0f172a, .10f) : ColorF(0x03060b, .36f);
     case Ink::Accent:    return ColorF(light ? 0x003cff : 0x38bdf8);
     case Ink::DarkTaskbar: return ColorF(0x1c1f27);
@@ -232,10 +232,7 @@ struct Renderer::State {
         auto line = [&](float x1, float y1, float x2, float y2, float thickness=1.5f) {
             target->DrawLine({x+x1,y+y1},{x+x2,y+y2},brush.Get(),thickness,stroke.Get());
         };
-        if (e.mark == Mark::Up || e.mark == Mark::Down) {
-            float sign = e.mark == Mark::Up ? 1.0f : -1.0f;
-            line(-4.5f,2*sign,0,-2.5f*sign); line(0,-2.5f*sign,4.5f,2*sign);
-        } else if (e.mark == Mark::Close) {
+        if (e.mark == Mark::Close) {
             line(-3,-3,3,3); line(-3,3,3,-3);
         } else if (e.mark == Mark::Grip) {
             for (int i = -1; i <= 1; ++i) for (float dx : {-2.0f,2.0f})

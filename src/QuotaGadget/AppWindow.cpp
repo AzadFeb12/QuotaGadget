@@ -93,15 +93,12 @@ class Gadget {
     int pixels(float dip) const { return static_cast<int>(std::lround(dip*dpi/96.0f)); }
     float dips(int px) const { return static_cast<float>(px)*96.0f/dpi; }
     Hit hit(LPARAM lp) const { return layout.hit(dips(GET_X_LPARAM(lp)),dips(GET_Y_LPARAM(lp))); }
-    void arrange() {
+    void arrange(bool transition=false) {
         if (!hwnd || closing) return;
         RECT r{}; GetWindowRect(hwnd,&r);
         MONITORINFO info{sizeof(info),{},{},0};
         bool monitor=GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info)!=FALSE;
-        if (monitor) {
-            view.maxHeight=dips(info.rcWork.bottom-info.rcWork.top)-8;
-            view.maxWidth=dips(info.rcWork.right-info.rcWork.left)-8;
-        }
+        if (monitor) view.maxHeight=dips(info.rcWork.bottom-info.rcWork.top)-8;
         view.now=nowSeconds();
         layout=makeLayout(config,view); view.scroll=layout.scroll;
         int w=pixels(layout.width),h=pixels(layout.height);
@@ -110,9 +107,11 @@ class Gadget {
             x=std::clamp<LONG>(x,info.rcWork.left,std::max(info.rcWork.left,info.rcWork.right-w));
             y=std::clamp<LONG>(y,info.rcWork.top,std::max(info.rcWork.top,info.rcWork.bottom-h));
         }
-        if (w!=r.right-r.left || h!=r.bottom-r.top || x!=r.left || y!=r.top)
-            SetWindowPos(hwnd,nullptr,x,y,w,h,SWP_NOZORDER|SWP_NOACTIVATE);
-        InvalidateRect(hwnd,nullptr,FALSE);
+        const bool resized=w!=r.right-r.left || h!=r.bottom-r.top;
+        if (resized || x!=r.left || y!=r.top)
+            SetWindowPos(hwnd,nullptr,x,y,w,h,SWP_NOZORDER|SWP_NOACTIVATE|(resized ? SWP_NOREDRAW : SWP_NOSIZE));
+        if ((resized || transition) && surface.paint(hwnd,layout,dpi,true)) ValidateRect(hwnd,nullptr);
+        else InvalidateRect(hwnd,nullptr,FALSE);
     }
     void theme() {
         view.light=config.lightTheme(systemLight(L"AppsUseLightTheme"));
@@ -312,20 +311,18 @@ class Gadget {
         SendMessageW(tooltip,TTM_TRACKACTIVATE,TRUE,reinterpret_cast<LPARAM>(&tool));
     }
     void selectSkin(Skin skin) {
-        const auto previous=config.skin, expanded=config.lastExpandedSkin;
-        config.setSkin(skin);
-        if (!save()) {config.skin=previous; config.lastExpandedSkin=expanded;}
+        const auto previous=config.skin;
+        config.skin=skin;
+        if (!save()) config.skin=previous;
     }
     void activate(Hit button) {
         clearTip();
+        const auto previousFace=view.face;
+        const auto previousSkin=config.skin;
         switch (button.action) {
         case Action::Refresh: refresh(true); return;
-        case Action::Collapse:
-            selectSkin(config.skin==Skin::Pill?config.lastExpandedSkin:Skin::Pill);
-            view.scroll=0; break;
         case Action::SkinCard: selectSkin(Skin::Card); break;
         case Action::SkinRadial: selectSkin(Skin::Radial); break;
-        case Action::SkinPill: selectSkin(Skin::Pill); break;
         case Action::Settings: view.face=Face::Settings; view.scroll=0; break;
         case Action::Done: stopReorder(); view.face=Face::Gadget; view.scroll=0; break;
         case Action::Remove:
@@ -362,7 +359,7 @@ class Gadget {
         case Action::Quit: close(); return;
         default: return;
         }
-        arrange(); updateTray();
+        arrange(view.face!=previousFace || config.skin!=previousSkin); updateTray();
     }
     static bool movable(Action action) { return action==Action::Surface || action==Action::Detail; }
     void moveRow(float clientY) {
@@ -482,9 +479,9 @@ class Gadget {
             return 0;
         case WM_LBUTTONUP: mouseUp(lp); return 0;
         case WM_LBUTTONDBLCLK:
-            if (movable(hit(lp).action) && view.face==Face::Gadget) {
-                if (config.skin==Skin::Radial) refresh(true);
-                else activate({Action::Collapse,-1,{}});
+            if (auto skin=layout.skinOnDoubleClick(dips(GET_X_LPARAM(lp)),dips(GET_Y_LPARAM(lp)),config.skin,view.face)) {
+                view.scroll=0;
+                activate({*skin==Skin::Card ? Action::SkinCard : Action::SkinRadial,-1,{}});
             }
             return 0;
         case WM_CAPTURECHANGED: if (captured) {cancelDrag(); arrange();} return 0;
@@ -527,10 +524,10 @@ public:
     }
     int show(HINSTANCE module) {
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_WIN95_CLASSES}; InitCommonControlsEx(&controls);
-        WNDCLASSW wc{}; wc.lpfnWndProc=proc; wc.hInstance=module; wc.style=CS_DBLCLKS;
+        WNDCLASSEXW wc{}; wc.cbSize=sizeof(wc); wc.lpfnWndProc=proc; wc.hInstance=module; wc.style=CS_DBLCLKS;
         wc.lpszClassName=windowClass; wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);
         wc.hIcon=LoadIconW(module,MAKEINTRESOURCEW(101));
-        if (!RegisterClassW(&wc)) return 1;
+        if (!RegisterClassExW(&wc)) return 1;
         dpi=GetDpiForSystem();
         auto position=[&](std::optional<double> v,int fallback) {
             return v ? static_cast<int>(std::clamp(*v*dpi/96.0,-1000000.0,1000000.0)) : fallback;
@@ -609,12 +606,12 @@ int renderPreviews(const fs::path& directory) {
             view.light = light;
             const std::wstring prefix = light ? L"light-" : L"dark-";
             view.face=Face::Gadget;
-            for (auto skin : {Skin::Card,Skin::Radial,Skin::Pill}) {
-                config.setSkin(skin);
-                auto name = prefix + (skin==Skin::Card ? L"card.png" : skin==Skin::Radial ? L"radial.png" : L"pill.png");
+            for (auto skin : {Skin::Card,Skin::Radial}) {
+                config.skin=skin;
+                auto name = prefix + (skin==Skin::Card ? L"card.png" : L"radial.png");
                 savePreviewPng(renderer,makeLayout(config,view),directory/name);
             }
-            config.setSkin(Skin::Card);
+            config.skin=Skin::Card;
             config.theme=light?"light":"dark";
             view.face=Face::Settings;
             savePreviewPng(renderer,makeLayout(config,view),directory/(prefix+L"settings.png"));

@@ -14,6 +14,14 @@ Hit Layout::hit(float x, float y) const {
     return {};
 }
 
+std::optional<Skin> Layout::skinOnDoubleClick(float x, float y, Skin skin, Face face) const {
+    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return {};
+    if (skin == Skin::Card && y >= viewport.y) return {};
+    const auto action = hit(x, y).action;
+    if (action != Action::Surface && action != Action::Detail) return {};
+    return skin == Skin::Card ? Skin::Radial : Skin::Card;
+}
+
 namespace {
 std::wstring timeText(int64_t epoch, bool clockOnly) {
     if (epoch <= 0) return L"";
@@ -63,15 +71,6 @@ std::wstring period(std::string_view name) {
 Mark providerMark(Provider p) {
     if (p == Provider::Codex) return Mark::Codex;
     return p == Provider::Claude ? Mark::Claude : Mark::Antigravity;
-}
-const Window* summary(const Quota& quota, std::string_view prefix = {}) {
-    const Window* first = nullptr;
-    for (const auto& w : quota.windows) {
-        if (!w.name.starts_with(prefix)) continue;
-        if (w.name.ends_with("Week") || w.name.ends_with("Wk")) return &w;
-        if (!first) first = &w;
-    }
-    return first;
 }
 std::wstring title(const Row& row) {
     if (!row.quota.email.empty()) return wide(row.quota.email);
@@ -124,7 +123,7 @@ struct Builder {
         region(r, a, tip);
     }
     void chip(Rect r, std::wstring name, Ink ink = Ink::Primary) {
-        box(r, Ink::Pill, r.h / 2);
+        box(r, Ink::Tonal, r.h / 2);
         text(r, std::move(name), 10.5f, ink, true, Align::Center);
     }
     void track(Rect r, const Window& w) {
@@ -135,13 +134,12 @@ struct Builder {
             add(Mark::Meter, r, left >= 50 ? Ink::Mint : left >= 20 ? Ink::Amber : Ink::Coral, 2.5f);
         }
     }
-    void expandedHeader() {
+    void cardHeader() {
         text({15, 10, 60, 27}, L"Quota", 20, Ink::Primary, true);
         int64_t latest = 0;
         for (const auto& row : cfg.rows) latest = std::max(latest, row.quota.fetched);
         text({80, 12, 65, 24}, timeText(latest, true), 11, Ink::SecondaryText);
-        control({191, 12, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
-        control({219, 12, 24, 24}, Mark::Up, Action::Collapse, L"Collapse");
+        control({219, 12, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
         control({247, 12, 24, 24}, Mark::Gear, Action::Settings, L"Settings");
     }
     void regularMeter(const Window& w, float y, int i) {
@@ -234,8 +232,8 @@ struct Builder {
         for (auto& r : out.regions) if (r.clipped) r.rect.y -= out.scroll;
         for (auto& c : out.cards) c.y -= out.scroll;
     }
-    void expanded() {
-        expandedHeader();
+    void cardView() {
+        cardHeader();
         clipped = true;
         float y = 47;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
@@ -251,58 +249,26 @@ struct Builder {
         }
         vertical(44, y + 14);
     }
-    void compact() {
-        clipped = true;
-        float x = 10;
-        for (size_t i = 0; i < cfg.rows.size(); ++i) {
-            const auto& row = cfg.rows[i];
-            const auto& q = row.quota;
-            auto gem = summary(q, "Gemini"), other = summary(q, "Claude/GPT");
-            const bool dual = row.account.provider == Provider::Antigravity && (gem || other);
-            const float width = dual ? 112.0f : 57.0f;
-            add(providerMark(row.account.provider), {x, 10, 16, 16});
-            if (!q.windows.empty() && stale(q, v.now)) opacity = .67f;
-            if (dual) {
-                text({x + 20, 5, 42, 26}, L"G " + (gem ? percent(*gem) : std::wstring(L"—")), 11, Ink::Primary, true);
-                text({x + 64, 5, 45, 26}, L"C " + (other ? percent(*other) : std::wstring(L"—")), 11, Ink::Primary, true);
-            } else {
-                auto w = summary(q);
-                text({x + 21, 5, 34, 26}, w ? percent(*w) : L"—", 12, Ink::Primary, true);
-            }
-            region({x, 1, width, 34}, Action::Detail, accountTip(row), static_cast<int>(i));
-            opacity = 1;
-            x += width;
-        }
-        if (cfg.rows.empty()) { text({10, 3, 48, 30}, L"Quota", 13, Ink::Primary, true); x += 48; }
-        out.width = std::min(std::max(118.0f, v.maxWidth), x + 59);
-        out.height = 36;
-        out.cornerRadius = 18;
-        out.viewport = {9, 1, out.width - 68, 34};
-        out.maxScroll = x + 59 - out.width;
-        out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
-        for (auto& e : out.items) e.rect.x -= out.scroll;
-        for (auto& r : out.regions) r.rect.x -= out.scroll;
-        clipped = false;
-        control({out.width - 58, 6, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
-        control({out.width - 30, 6, 24, 24}, Mark::Down, Action::Collapse, L"Expand");
+    void radialValue(const Window& w, std::wstring label, float y) {
+        text({146,y,29,19}, std::move(label), 11, Ink::SecondaryText).mono = true;
+        auto& pct = text({177,y,34,19}, percent(w), 12, Ink::Primary, true, Align::Right);
+        pct.mono = true;
+        pct.rgb = quotaGradient(v.light, static_cast<float>(remaining(w)) / 100);
+        text({215,y,42,19}, radialCountdown(w.reset, v.now), 11, Ink::SecondaryText, false, Align::Right).mono = true;
     }
     void radialMetric(const Window& w, std::wstring label, Rect gauge, float y, float start, float sweep) {
-        const float fraction = std::isfinite(w.used) ? static_cast<float>(std::clamp(100.0 - w.used, 0.0, 100.0) / 100) : 0;
         auto& arc = add(Mark::Arc, gauge);
-        arc.radius = 17; arc.size = 3.8f; arc.angle = start; arc.sweep = sweep; arc.fraction = fraction;
-        text({53,y,18,19}, std::move(label), 11, Ink::SecondaryText).mono = true;
-        auto& pct = text({72,y,30,19}, percent(w), 11, Ink::Primary, true, Align::Right);
-        pct.mono = true; pct.rgb = quotaGradient(v.light, fraction);
-        text({106,y,48,19}, radialCountdown(w.reset, v.now), 11, Ink::SecondaryText, false, Align::Right).mono = true;
+        arc.radius = 17; arc.size = 3.8f; arc.angle = start; arc.sweep = sweep;
+        arc.fraction = std::isfinite(w.used) ? static_cast<float>(std::clamp(100.0 - w.used, 0.0, 100.0) / 100) : 0;
+        radialValue(w, std::move(label), y);
     }
     void radial() {
-        out.width = 180;
         clipped = true;
-        float y = 9;
+        float y = 13;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
             if (i > 0) {
-                box({10,y+5,160,1}, Ink::Divider);
-                y += 11;
+                box({16,y+7,241,1}, Ink::Divider);
+                y += 15;
             }
             const auto& row = cfg.rows[i];
             const bool ag = row.account.provider == Provider::Antigravity;
@@ -314,7 +280,16 @@ struct Builder {
                 else if (!other) other = &w;
             }
             const float top = y;
-            Rect gauge{9,y,38,38};
+            const bool hasPrimary = five || week || other;
+            text({65,y,ag ? 106.0f : 76.0f,20}, wide(shortLabel(cfg.rows,i)), 12, Ink::Primary, true);
+            if (!row.quota.tier.empty())
+                chip({ag ? 176.0f : 65.0f,y+(ag ? 1.0f : 21.0f),ag ? 81.0f : 76.0f,17},
+                    wide(row.quota.tier), Ink::SecondaryText);
+            if (ag) {
+                y += 22;
+                if (hasPrimary) text({65,y,77,19}, L"Gemini", 11, Ink::SecondaryText, true);
+            }
+            Rect gauge{15,y,38,38};
             if (five && week) {
                 radialMetric(*five, L"5h", gauge, y, -168, 156);
                 radialMetric(*week, L"Wk", gauge, y+19, 168, -156);
@@ -325,33 +300,33 @@ struct Builder {
                 auto status = wide(row.quota.error);
                 if (status.empty()) status = ag && !row.quota.windows.empty() ? L"Gemini unavailable" :
                     row.quota.fetched ? L"Quota unavailable" : L"Loading…";
-                text({53,y,101,38}, std::move(status), 11, Ink::SecondaryText);
+                text({ag ? 65.0f : 146.0f,y,ag ? 192.0f : 111.0f,38},
+                     std::move(status), 11, Ink::SecondaryText);
             }
-            add(providerMark(row.account.provider), {20,y+11,16,16});
+            add(providerMark(row.account.provider), {gauge.x+11,gauge.y+11,16,16});
             y += 38;
             if (ag) {
                 bool first = true;
                 for (const auto& w : row.quota.windows) {
                     if (!w.name.starts_with("Claude/GPT")) continue;
-                    if (first) text({12,y,75,17}, L"Claude/GPT", 10.5f, Ink::SecondaryText, true);
+                    if (first) text({65,y,77,19}, L"Claude/GPT", 11, Ink::SecondaryText, true);
                     auto space = w.name.find(' ');
-                    if (space != w.name.npos) text({84,y,30,17}, period(w.name.substr(space+1)), 10.5f, Ink::SecondaryText);
-                    text({113,y,41,17}, percent(w), 11, Ink::Primary, true, Align::Right);
+                    radialValue(w, space != w.name.npos ? period(w.name.substr(space+1)) : L"", y);
                     first = false;
-                    y += 17;
+                    y += 19;
                 }
             }
             region({0,top,out.width,y-top}, Action::Detail, accountTip(row), static_cast<int>(i));
         }
         if (cfg.rows.empty()) {
-            text({14,y,140,38}, L"Add an account in Settings", 11, Ink::SecondaryText);
+            text({16,y,241,38}, L"Add an account in Settings", 12, Ink::SecondaryText);
             y += 38;
         }
         vertical(4, y + 9);
         clipped = false;
         if (v.hovered) {
-            control({157,5,20,21}, Mark::Refresh, Action::Refresh, L"Refresh");
-            control({157,26,20,21}, Mark::Gear, Action::Settings, L"Settings");
+            control({260,6,20,21}, Mark::Refresh, Action::Refresh, L"Refresh");
+            control({260,27,20,21}, Mark::Gear, Action::Settings, L"Settings");
         }
     }
     void section(float y, const wchar_t* label) { text({16, y, 244, 22}, label, 13, Ink::Primary, true); }
@@ -360,7 +335,7 @@ struct Builder {
         auto r = out.cards[static_cast<size_t>(i)];
         r.y += v.reorder.offset(i);
         if (lifted) add(Mark::Shadow, r, Ink::Elevated, 8);
-        box(r, lifted ? Ink::Elevated : Ink::Pill, 8);
+        box(r, lifted ? Ink::Elevated : Ink::Tonal, 8);
         add(Mark::Grip, {20, r.y + 6, 16, 22}, Ink::Secondary);
         add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
         text({67, r.y, 169, 34}, wide(shortLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary, true);
@@ -369,13 +344,15 @@ struct Builder {
         add(Mark::Close, remove, Ink::Secondary);
         region(remove, Action::Remove, L"Remove account", i);
     }
-    void segments(float y, const wchar_t* titleText, const wchar_t* const (&labels)[3],
-                  const Action (&actions)[3], int selected) {
+    template<size_t N>
+    void segments(float y, const wchar_t* titleText, const wchar_t* const (&labels)[N],
+                  const Action (&actions)[N], size_t selected) {
         text({25,y,62,34}, titleText);
         Rect group{100,y+4,161,26};
-        box(group, Ink::Pill, 8);
-        for (int j = 0; j < 3; ++j) {
-            Rect r{group.x + 2 + static_cast<float>(j*52), group.y + 2, 52, 22};
+        box(group, Ink::Tonal, 8);
+        const float width = (group.w - 5) / N;
+        for (size_t j = 0; j < N; ++j) {
+            Rect r{group.x + 2 + static_cast<float>(j)*width, group.y + 2, width, 22};
             const bool chosen = j == selected;
             if (chosen) box(r, Ink::Elevated, 6);
             text(r, labels[j], 11, chosen ? Ink::Primary : Ink::SecondaryText, chosen, Align::Center);
@@ -433,8 +410,8 @@ struct Builder {
             region({16,cy,254,34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
             box({25,cy + 33,235,1}, Ink::Divider);
         }
-        segments(y+68, L"Skin", {L"Card",L"Radial",L"Pill"},
-                 {Action::SkinCard,Action::SkinRadial,Action::SkinPill}, static_cast<int>(cfg.skin));
+        segments(y+68, L"Skin", {L"Card",L"Radial"},
+                 {Action::SkinCard,Action::SkinRadial}, static_cast<size_t>(cfg.skin));
         segments(y+102, L"Theme", {L"Auto",L"Dark",L"Light"},
                  {Action::ThemeAuto,Action::ThemeDark,Action::ThemeLight}, cfg.theme == "light" ? 2 : cfg.theme == "dark" ? 1 : 0);
         y += 144;
@@ -450,9 +427,8 @@ Layout makeLayout(const Config& config, const View& view) {
     Builder b(config, view);
     if (view.face == Face::Settings) b.settings();
     else switch (config.skin) {
-    case Skin::Card: b.expanded(); break;
+    case Skin::Card: b.cardView(); break;
     case Skin::Radial: b.radial(); break;
-    case Skin::Pill: b.compact(); break;
     }
     return std::move(b.out);
 }
