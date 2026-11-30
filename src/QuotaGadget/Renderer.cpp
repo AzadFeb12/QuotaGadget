@@ -27,6 +27,8 @@ D2D1_COLOR_F color(Ink ink, bool light) {
     case Ink::Glass:     return light ? ColorF(0xfcfdff, .80f) : ColorF(0x181a20, .78f);
     case Ink::Primary:   return ColorF(light ? 0x14171f : 0xf3f5f8);
     case Ink::Secondary: return light ? ColorF(0x0f172a, .54f) : ColorF(0xffffff, .52f);
+    // Small text needs more contrast than the muted control glyphs on light glass.
+    case Ink::SecondaryText: return light ? ColorF(0x0f172a, .69f) : ColorF(0xffffff, .52f);
     case Ink::Card:      return light ? ColorF(0x0f172a, .032f) : ColorF(0xffffff, .045f);
     case Ink::Border:    return light ? ColorF(0x0f172a, .10f) : ColorF(0xffffff, .12f);
     case Ink::Specular:  return ColorF(0xffffff, light ? .92f : .14f);

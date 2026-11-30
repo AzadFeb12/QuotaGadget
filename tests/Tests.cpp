@@ -1,11 +1,16 @@
 #include "Storage.h"
 #include "WinHandle.h"
 #include <objbase.h>
+#include <winioctl.h>
 #include <algorithm>
 #include <cstdio>
 #include <thread>
 
-void providerTests();
+void oauthTests();
+void providerParserTests();
+void desktopHistoryTests();
+void antigravityTests();
+void providerLoginTests();
 void layoutTests();
 namespace {
 void check(bool condition,const char* failure) {
@@ -27,6 +32,28 @@ struct Fixture {
     }
     ~Fixture() {std::error_code ignored; fs::remove_all(root,ignored);}
 };
+void makeJunction(const fs::path& link, const fs::path& target) {
+    // Mount-point records contain a native target followed by an empty display name.
+    struct MountPoint {
+        DWORD tag;
+        USHORT length, reserved, substituteOffset, substituteLength, printOffset, printLength;
+        wchar_t path[1024];
+    } record{};
+    const auto native = L"\\??\\" + target.native();
+    check(native.size()+2 <= std::size(record.path),"junction target fits fixture");
+    record.tag = IO_REPARSE_TAG_MOUNT_POINT;
+    record.substituteLength = static_cast<USHORT>(native.size()*sizeof(wchar_t));
+    record.printOffset = static_cast<USHORT>(record.substituteLength+sizeof(wchar_t));
+    record.length = static_cast<USHORT>(8+record.printOffset+sizeof(wchar_t));
+    std::copy(native.begin(),native.end(),record.path);
+    check(fs::create_directory(link),"create junction directory");
+    WinHandle dir(CreateFileW(link.c_str(),GENERIC_WRITE,0,nullptr,OPEN_EXISTING,
+        FILE_FLAG_OPEN_REPARSE_POINT|FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+    check(dir.value!=INVALID_HANDLE_VALUE,"open junction directory");
+    DWORD returned{};
+    check(DeviceIoControl(dir.value,FSCTL_SET_REPARSE_POINT,&record,8u+record.length,nullptr,0,&returned,nullptr)!=FALSE,
+          "set junction reparse point");
+}
 void jsonRoundTrip() {
     auto doc=Json::parse(R"({"values":[null,true,false,-7.50e+21,"\u0000\n\uD83D\uDCAB"],"a":[]})");
     auto encoded=doc.dump();
@@ -57,6 +84,12 @@ void configRoundTrip() {
         saved["lastCliUpdateUtc"].value==legacy["lastCliUpdateUtc"].value,"preserve unknown settings");
     check(saved["accounts"].items[1]["futureId"].text()=="keep" && loadConfig(f.config).rows[0].account.provider==Provider::Antigravity,"nested data follows reordered account");
     check(loadConfig(f.config).collapsed && loadConfig(f.config).theme=="light","saved view preferences");
+    for (auto theme : {"auto","dark","light","unknown"}) {
+        saved.set("theme",Json::str(theme));
+        writeAtomic(f.config,saved.dump());
+        const auto config=loadConfig(f.config);
+        check(config.theme==(std::string_view(theme)=="unknown" ? "auto" : theme),"persist and normalize theme choices");
+    }
 }
 void invalidProfile() {
     Fixture f;
@@ -65,12 +98,24 @@ void invalidProfile() {
     check(!ownedProfile(f.root,f.root/L"profiles"/L"default"),"reject non-GUID directory");
     auto dir=f.root/L"profiles"; fs::create_directory(dir);
     auto external=f.root/L"external"; fs::create_directory(external);
-    if (CreateSymbolicLinkW(f.profile.c_str(),external.c_str(),SYMBOLIC_LINK_FLAG_DIRECTORY|SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) {
+    {
+        makeJunction(f.profile,external);
+        struct JunctionCleanup {
+            const fs::path& link;
+            ~JunctionCleanup() { RemoveDirectoryW(link.c_str()); }
+        } junction{f.profile};
+        check(fs::equivalent(f.profile,external),"fixture junction resolves to its synthetic target");
         check(!ownedProfile(f.root,f.profile) && !safePath(f.profile/L"auth.json"),"refuse linked ancestor");
-        RemoveDirectoryW(f.profile.c_str());
+        Json a=Json::object(); a.set("provider",Json::str("codex")); a.set("profileDir",Json::str(utf8(f.profile.native())));
+        Json accounts=Json::array(); accounts.items.push_back(std::move(a));
+        Json config=Json::object(); config.set("accounts",std::move(accounts));
+        writeAtomic(f.config,config.dump());
+        rejects([&]{loadConfig(f.config);},"reject reparse-point account in config");
     }
     writeAtomic(f.config,R"({"accounts":[{"provider":"antigravity","profileDir":"unexpected"}]})");
     rejects([&]{loadConfig(f.config);},"refuse malformed local provider path");
+    writeAtomic(f.config,R"({"accounts":[{"provider":"antigravity","profileDir":""},{"provider":"antigravity","profileDir":""}]})");
+    rejects([&]{loadConfig(f.config);},"reject duplicate local provider");
 }
 void cacheCompatibility() {
     Fixture f;
@@ -84,6 +129,13 @@ void cacheCompatibility() {
     saveCache(path,c);
     auto written=Json::parse(readFile(path));
     check(written.items.at(0)["Account"]["Provider"].number(-1)==2 && written.items[0]["Account"]["ProfileDir"].kind==Json::String,"legacy cache write shape");
+    const auto& entry=written.items[0];
+    check(entry["Tier"].text()=="Ultra" && entry["Email"].text()=="demo@example.com" &&
+          entry["FetchedAt"].text()=="2030-01-01T00:00:00Z" &&
+          entry["Windows"].items.at(0)["UsedPercent"].number()==40.5 &&
+          entry["Windows"].items.at(0)["ResetsAt"].text()=="2030-01-02T00:00:00Z" &&
+          entry["Resets"]["Count"].number()==1 &&
+          entry["Resets"]["Expiries"].items.at(0).text()=="2030-01-21T00:00:00Z","legacy cache value round trip");
     written.items[0].set("Account",Json::parse(R"({"provider":"antigravity","profileDir":""})"));
     writeAtomic(path,written.dump()); c.rows[0].quota={}; loadCache(path,c);
     check(c.rows[0].quota.email=="demo@example.com","read camel-case cache account");
@@ -129,7 +181,9 @@ int main() {
     const Case cases[]={{"JSON round trip",jsonRoundTrip},{"malformed JSON",invalidJson},{"settings compatibility",configRoundTrip},
         {"profile validation",invalidProfile},{"cache compatibility",cacheCompatibility},{"atomic persistence",atomicWrite},
         {"display data",timestampsAndLabels},{"theme preference",themePreference},
-        {"layout and hit testing",layoutTests},{"provider behavior",providerTests}};
+        {"layout and hit testing",layoutTests},{"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
+        {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},
+        {"isolated provider login",providerLoginTests}};
     int failed=0;
     for (const auto& test:cases) {
         try {test.run(); std::printf("PASS %s\n",test.name);}

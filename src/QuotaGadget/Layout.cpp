@@ -19,6 +19,12 @@ int Layout::dropSlot(float y) const {
     return static_cast<int>(cards.size());
 }
 
+int Layout::dropDestination(int source, int slot) const {
+    const int count = static_cast<int>(cards.size());
+    if (source < 0 || source >= count || slot < 0 || slot > count) return -1;
+    return slot > source ? slot - 1 : slot;
+}
+
 namespace {
 std::wstring timeText(int64_t epoch, bool clockOnly) {
     if (epoch <= 0) return L"";
@@ -124,7 +130,7 @@ struct Builder {
         text({15, 10, 60, 27}, L"Quota", 20, Ink::Primary, true);
         int64_t latest = 0;
         for (const auto& row : cfg.rows) latest = std::max(latest, row.quota.fetched);
-        text({80, 12, 65, 24}, timeText(latest, true), 11, Ink::Secondary);
+        text({80, 12, 65, 24}, timeText(latest, true), 11, Ink::SecondaryText);
         control({191, 12, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
         control({219, 12, 24, 24}, Mark::Up, Action::Collapse, L"Collapse");
         control({247, 12, 24, 24}, Mark::Gear, Action::Settings, L"Settings");
@@ -133,10 +139,10 @@ struct Builder {
         const std::wstring label = period(w.name);
         const bool longName = label.size() > 3;
         const float x = longName ? 80.0f : 48.0f;
-        text({26, y, x - 30, 21}, label, 10.5f, Ink::Secondary, true);
+        text({26, y, x - 30, 21}, label, 10.5f, Ink::SecondaryText, true);
         track({x, y + 9, 162 - x, 5}, w);
         text({164, y, 37, 21}, percent(w), 12, Ink::Primary, true, Align::Right);
-        text({203, y, 57, 21}, countdown(w.reset, v.now), 10.5f, Ink::Secondary, false, Align::Right);
+        text({203, y, 57, 21}, countdown(w.reset, v.now), 10.5f, Ink::SecondaryText, false, Align::Right);
         region({24, y, 238, 22}, Action::Detail, detail(w), i);
     }
     void pools(const Quota& q, float y, int i) {
@@ -148,14 +154,14 @@ struct Builder {
             for (const auto* name : {"5h", "Week"}) {
                 const std::string key = pool + " " + name;
                 auto it = std::find_if(q.windows.begin(), q.windows.end(), [&](const Window& w){ return w.name == key; });
-                text({x, cy, 20, 16}, period(name), 10, Ink::Secondary);
+                text({x, cy, 20, 16}, period(name), 10, Ink::SecondaryText);
                 if (it != q.windows.end()) {
-                    text({x + 20, cy, 56, 16}, countdown(it->reset, v.now), 10, Ink::Secondary);
+                    text({x + 20, cy, 56, 16}, countdown(it->reset, v.now), 10, Ink::SecondaryText);
                     text({x + 70, cy, 39, 16}, percent(*it), 11.5f, Ink::Primary, true, Align::Right);
                     track({x, cy + 18, 109, 5}, *it);
                     region({x, cy, 109, 26}, Action::Detail, detail(*it), i);
                 } else {
-                    text({x + 70, cy, 39, 16}, L"—", 11, Ink::Secondary, false, Align::Right);
+                    text({x + 70, cy, 39, 16}, L"—", 11, Ink::SecondaryText, false, Align::Right);
                     box({x, cy + 18, 109, 5}, Ink::Track, 2.5f);
                 }
                 cy += 30;
@@ -203,7 +209,7 @@ struct Builder {
         if (showStatus) {
             auto status = wide(q.error);
             if (cached) status = status.empty() ? L"Cached quota" : L"Cached · " + status;
-            text({26, y, 232, 18}, status.empty() ? L"Waiting for quota" : status, 11, Ink::Secondary);
+            text({26, y, 232, 18}, status.empty() ? L"Waiting for quota" : status, 11, Ink::SecondaryText);
             y += 18;
         }
         if (cached) opacity *= .72f;
@@ -237,7 +243,7 @@ struct Builder {
         for (size_t i = 0; i < cfg.rows.size(); ++i) y = card(static_cast<int>(i), y) + 9;
         if (cfg.rows.empty()) {
             box({14,y,258,43}, Ink::Card, 11);
-            text({26,y,238,43}, L"Add an account in Settings", 12, Ink::Secondary);
+            text({26,y,238,43}, L"Add an account in Settings", 12, Ink::SecondaryText);
             y += 43;
         } else y -= 9;
         insertion();
@@ -305,7 +311,7 @@ struct Builder {
         }
         opacity = 1;
         insertion();
-        if (cfg.rows.empty()) { text({18,y,250,22}, L"No accounts added", 12, Ink::Secondary); y += 24; }
+        if (cfg.rows.empty()) { text({18,y,250,22}, L"No accounts added", 12, Ink::SecondaryText); y += 24; }
         y += 8;
         section(y, L"Add account");
         y += 25;
@@ -322,7 +328,7 @@ struct Builder {
         }
         y += 31;
         if (v.signingIn || !v.status.empty()) {
-            text({18,y,v.signingIn ? 186.0f : 250.0f,27}, v.status.empty() ? L"Signing in…" : v.status, 11, Ink::Secondary);
+            text({18,y,v.signingIn ? 186.0f : 250.0f,27}, v.status.empty() ? L"Signing in…" : v.status, 11, Ink::SecondaryText);
             if (v.signingIn) {
                 Rect cancel{213,y,58,25};
                 chip(cancel, L"Cancel"); region(cancel, Action::Cancel);
@@ -352,13 +358,13 @@ struct Builder {
             const bool chosen = cfg.theme == (j == 0 ? "auto" : j == 1 ? "dark" : "light");
             if (chosen) { box(r, Ink::Pill, 5); add(Mark::Outline, r, Ink::Border, 5); }
             text(r, j == 0 ? L"Auto" : j == 1 ? L"Dark" : L"Light", 10.5f,
-                 chosen ? Ink::Primary : Ink::Secondary, chosen, Align::Center);
+                 chosen ? Ink::Primary : Ink::SecondaryText, chosen, Align::Center);
             region(r, j == 0 ? Action::ThemeAuto : j == 1 ? Action::ThemeDark : Action::ThemeLight);
         }
         y += 115;
         Rect hide{17,y,89,24}, quit{218,y,50,24};
-        text(hide, L"Hide to tray", 11, Ink::Secondary); region(hide, Action::Hide);
-        text(quit, L"Quit", 11, Ink::Secondary, false, Align::Right); region(quit, Action::Quit);
+        text(hide, L"Hide to tray", 11, Ink::SecondaryText); region(hide, Action::Hide);
+        text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right); region(quit, Action::Quit);
         vertical(47, y + 24);
     }
 };

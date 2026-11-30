@@ -30,6 +30,11 @@ void layoutTests() {
     require(layout.hit(83,90).tip.find(L"22% remaining\nResets ")!=std::wstring::npos,"quota reset tooltip");
     require(layout.dropSlot(0)==0 && layout.dropSlot(layout.cards[1].y)==1 &&
         layout.dropSlot(layout.height)==2,"midpoint insertion slot");
+    auto midpoint=layout.cards[0].y+layout.cards[0].h/2;
+    require(layout.dropSlot(midpoint-1)==0 && layout.dropSlot(midpoint)==1 &&
+        layout.dropDestination(0,layout.dropSlot(midpoint))==0 &&
+        layout.dropDestination(0,layout.dropSlot(layout.height))==1 &&
+        layout.dropDestination(1,layout.dropSlot(0))==0,"Expanded midpoint and destination math");
     view.drag=0; view.slot=2;
     layout=makeLayout(cfg,view);
     require(std::any_of(layout.items.begin(),layout.items.end(),[](const Item& i){return i.ink==Ink::Accent && i.rect.h==2;}),
@@ -37,6 +42,15 @@ void layoutTests() {
     view.drag=view.slot=-1; view.face=Face::Settings;
     layout=makeLayout(cfg,view);
     require(layout.hit(250,88).action==Action::Remove && layout.hit(27,88).action==Action::Account,"remove precedes row hit");
+    require(layout.hit(27,88).index==0 && layout.hit(27,128).index==1 &&
+        layout.dropDestination(0,layout.dropSlot(layout.cards[1].y+32))==1 &&
+        layout.dropDestination(1,layout.dropSlot(layout.cards[0].y))==0 &&
+        layout.dropDestination(1,layout.dropSlot(layout.cards[1].y))==1 &&
+        layout.dropDestination(2,0)==-1 && layout.dropDestination(0,3)==-1,"Settings reorder boundaries");
+    require(layout.hit(253,300).action!=Action::Remove &&
+        hasAction(layout,Action::AlwaysOnTop) && hasAction(layout,Action::StartWithWindows) &&
+        hasAction(layout,Action::ThemeAuto) && hasAction(layout,Action::ThemeDark) && hasAction(layout,Action::ThemeLight),
+        "Settings prefers distinct control hit regions");
     require(!hasAction(layout,Action::AddAntigravity) && hasAction(layout,Action::AddClaude),"singleton add availability");
     view.signingIn=true; view.maxHeight=190; view.scroll=9999;
     layout=makeLayout(cfg,view);

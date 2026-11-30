@@ -189,7 +189,7 @@ struct Internet {
     HINTERNET h{};
     ~Internet() { if (h) WinHttpCloseHandle(h); }
 };
-struct Reply { DWORD status{}; Json data; };
+using provider::Reply;
 Reply request(const wchar_t* host, const std::wstring& path, const std::wstring& headers,
               const std::string& body, std::stop_token stop, INTERNET_PORT port = 443, bool tls = true) {
     const bool local = wcscmp(host, L"127.0.0.1") == 0;
@@ -323,7 +323,7 @@ std::string agyEmail() {
     } catch (const std::exception&) { return {}; }
 }
 }
-Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string (*cliEmail)()) {
+Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string (*cliEmail)(), int64_t (*epoch)()) {
     const auto deadline = Clock::now()+std::chrono::seconds(14);
     for (const auto& f : hubs()) {
         if (stop.stop_requested() || Clock::now() >= deadline) break;
@@ -359,7 +359,7 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
     static std::string cachedEmail, cachedTier;
     std::scoped_lock lock(gate);
     if (email != cachedEmail) { cachedEmail = email; cachedTier.clear(); nextTier = 0; }
-    if (manual || nowSeconds() >= nextTier) {
+    if (manual || epoch() >= nextTier) {
         nextTier = 0;
         try {
             auto reply = provider::agyCommand(true,stop);
@@ -367,7 +367,7 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
                 auto session = Json::parse(reply);
                 if (session.kind == Json::Object) {
                     cachedTier = provider::displayTier(session);
-                    nextTier = nowSeconds()+21600;
+                    nextTier = epoch()+21600;
                 }
             }
         } catch (const std::exception&) {}
@@ -376,17 +376,17 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
     return q;
 }
 namespace {
-Reply usageRequest(Provider p, const Json& auth, std::stop_token stop, bool details=false) {
+Reply usageRequest(Provider p, const Json& auth, std::stop_token stop, provider::OAuthRequest send, bool details=false) {
     bool codex = p == Provider::Codex;
     auto token = (codex ? auth["tokens"]["access_token"] : auth["claudeAiOauth"]["accessToken"]).text();
     auto account = auth["tokens"]["account_id"].text();
     if (!visibleAscii(token) || (codex && !visibleAscii(account))) return {};
     auto headers = L"Authorization: Bearer " + wide(token) + L"\r\n";
     headers += codex ? L"ChatGPT-Account-Id: " + wide(account) : L"anthropic-beta: oauth-2025-04-20";
-    return request(codex ? L"chatgpt.com" : L"api.anthropic.com", codex ?
+    return send(codex ? L"chatgpt.com" : L"api.anthropic.com", codex ?
         (details ? L"/backend-api/wham/rate-limit-reset-credits" : L"/backend-api/wham/usage") : L"/api/oauth/usage",headers,"",stop);
 }
-bool exchange(Provider p, Json& auth, std::stop_token stop) {
+bool exchange(Provider p, Json& auth, std::stop_token stop, provider::OAuthRequest send) {
     const bool codex = p == Provider::Codex;
     const auto section = codex ? "tokens" : "claudeAiOauth";
     Json tokens = auth[section];
@@ -396,7 +396,7 @@ bool exchange(Provider p, Json& auth, std::stop_token stop) {
     form.set("grant_type",Json::str("refresh_token"));
     form.set("client_id",Json::str(codex ? "app_EMoamEEZ73f0CkXaXp7hrann" : "9d1c250a-e61b-44d9-88ed-5944d1962f5e"));
     form.set("refresh_token",tokens[key]);
-    auto res = request(codex ? L"auth.openai.com" : L"platform.claude.com",codex ? L"/oauth/token" : L"/v1/oauth/token",
+    auto res = send(codex ? L"auth.openai.com" : L"platform.claude.com",codex ? L"/oauth/token" : L"/v1/oauth/token",
                        L"Content-Type: application/json",form.dump(),stop);
     const auto& result = res.data;
     if (!visibleAscii(result["access_token"].text())) return false;
@@ -420,7 +420,8 @@ void identity(const Account& a, bool owned, const Json& auth, Quota& q) {
     }
     provider::readIdentity(a.provider,auth,metadata,q);
 }
-Quota oauth(const Account& a, const fs::path& home, std::stop_token stop) {
+}
+Quota provider::fetchOAuth(const Account& a, const fs::path& home, std::stop_token stop, OAuthRequest send) {
     const bool owned = ownedProfile(home,a.profile);
     if (!owned && !(a == Account{a.provider,defaultProfile(a.provider)})) return failed("Invalid profile");
     const auto path = a.profile / credential(a.provider);
@@ -431,21 +432,21 @@ Quota oauth(const Account& a, const fs::path& home, std::stop_token stop) {
     }
     const auto original = readFile(path);
     Json auth = parseFileBytes(original);
-    auto response = usageRequest(a.provider,auth,stop);
+    auto response = usageRequest(a.provider,auth,stop,send);
     if (response.status == 401 && owned && !stop.stop_requested()) {
-        if (!exchange(a.provider,auth,stop)) return failed("Login expired — re-login");
+        if (!exchange(a.provider,auth,stop,send)) return failed("Login expired — re-login");
         if (!ownedProfile(home,a.profile) || !safePath(path)) return failed("Invalid profile");
         const auto current = readFile(path);
         if (current == original) writeAtomic(path,auth.dump());
         else auth = parseFileBytes(current);
-        response = usageRequest(a.provider,auth,stop);
+        response = usageRequest(a.provider,auth,stop,send);
     }
     if (response.status == 401) return failed("Login expired — re-login");
     if (response.status == 429) return failed("Rate limited — try again later");
     if (response.data.kind != Json::Object) return failed("Check login or connection");
     auto q = provider::parseUsage(a.provider,response.data);
     if (q.resets > 0 && !stop.stop_requested()) {
-        const auto detail = usageRequest(a.provider,auth,stop,true).data;
+        const auto detail = usageRequest(a.provider,auth,stop,send,true).data;
         auto count = integer(detail["available_count"],INT32_MAX);
         if (count >= 0) {
             q.resets = count == 0 ? -1 : static_cast<int>(count);
@@ -458,7 +459,6 @@ Quota oauth(const Account& a, const fs::path& home, std::stop_token stop) {
     }
     identity(a,owned,auth,q);
     return q;
-}
 }
 std::string localEmail(const Account& a, const fs::path& home) {
     if (a.provider == Provider::Antigravity) return {};
@@ -489,7 +489,11 @@ Quota fetchQuota(const Account& a, const fs::path& home, bool manual, std::stop_
     if (stop.stop_requested()) return failed("Refresh cancelled");
     Quota q;
     try {
-        q = a.provider == Provider::Antigravity ? provider::fetchAntigravity(manual,stop,agyEmail) : oauth(a,home,stop);
+        q = a.provider == Provider::Antigravity ? provider::fetchAntigravity(manual,stop,agyEmail) :
+            provider::fetchOAuth(a,home,stop,[](const wchar_t* host,const std::wstring& path,const std::wstring& headers,
+                                                const std::string& body,std::stop_token token) {
+                return request(host,path,headers,body,token);
+            });
         if (stop.stop_requested()) return failed("Refresh cancelled");
         if (!q.fetched && q.error.empty()) q.fetched = nowSeconds();
     } catch (const std::exception&) { q = failed("Check login or quota data"); }

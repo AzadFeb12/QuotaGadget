@@ -23,7 +23,7 @@ struct Hit {
     int index = -1;
     std::wstring tip;
 };
-enum class Ink { Glass, Primary, Secondary, Card, Track, Border, Specular, Accent, Pill,
+enum class Ink { Glass, Primary, Secondary, SecondaryText, Card, Track, Border, Specular, Accent, Pill,
     Mint, Amber, Coral, White, DarkTaskbar, LightTaskbar, DarkInk, LightInk };
 enum class Mark { Box, Outline, Text, Meter, Codex, Claude, Antigravity, Refresh, Up, Down,
     Gear, Close, Grip, TrayDark, TrayLight };
@@ -47,5 +47,6 @@ struct Layout {
     std::vector<Rect> cards;
     Hit hit(float x, float y) const;
     int dropSlot(float y) const;
+    int dropDestination(int source, int slot) const;
 };
 Layout makeLayout(const Config&, const View&);

@@ -398,7 +398,7 @@ class Gadget {
         Hit released=hit(lp);
         if (view.drag>=0 && view.slot>=0) {
             auto& rows=config.rows;
-            int from=view.drag,to=view.slot-(view.slot>from?1:0);
+            int from=view.drag,to=layout.dropDestination(from,view.slot);
             if (from!=to && static_cast<size_t>(from)<rows.size() && static_cast<size_t>(to)<rows.size()) {
                 auto move=[&](int a,int b) {
                     auto row=std::move(rows[a]); rows.erase(rows.begin()+a);
