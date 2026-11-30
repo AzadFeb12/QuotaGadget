@@ -1,5 +1,5 @@
 #include "Preview.h"
-#include "RenderGraphics.h"
+#include "ui/RenderGraphics.h"
 #include "platform/FileSystem.h"
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -128,33 +128,29 @@ int renderAllPreviews(const std::wstring& directory) {
         view.now = static_cast<int64_t>(std::mktime(&local));
         const auto now = view.now;
         AppConfig config;
-        config.rows = {{{ProviderKind::Codex, {}},
-                        {{{"5h", 14, now + 17280}, {"Week", 34, now + 597600}},
-                         "Pro",
-                         "alex@example.com",
-                         "",
-                         2,
-                         {now + 86400 * 7, now + 86400 * 14},
-                         now}},
-                       {{ProviderKind::Claude, {}},
-                        {{{"5h", 62, now + 7980}, {"Week", 18, now + 363600}},
-                         "Max 5×",
-                         "studio@example.com",
-                         "",
-                         -1,
-                         {},
-                         now}},
-                       {{ProviderKind::Antigravity, {}},
-                        {{{"Gemini 5h", 8, now + 10980},
-                          {"Gemini Week", 26, now + 532800},
-                          {"Claude/GPT 5h", 83, now + 3120},
-                          {"Claude/GPT Week", 59, now + 342000}},
-                         "Ultra",
-                         "orbit@example.com",
-                         "",
-                         -1,
-                         {},
-                         now}}};
+        const auto sample = [now](ProviderKind provider, std::vector<QuotaWindow> windows, std::string tier,
+                                  std::string email) {
+            AccountRow row;
+            row.account.provider = provider;
+            row.quota.windows = std::move(windows);
+            row.quota.tier = std::move(tier);
+            row.quota.email = std::move(email);
+            row.quota.fetchedEpoch = now;
+            return row;
+        };
+        auto codex = sample(ProviderKind::Codex, {{"5h", 14, now + 17280}, {"Week", 34, now + 597600}}, "Pro",
+                            "alex@example.com");
+        codex.quota.savedResets = 2;
+        codex.quota.resetExpiries = {now + 86400 * 7, now + 86400 * 14};
+        config.rows.push_back(std::move(codex));
+        config.rows.push_back(sample(ProviderKind::Claude, {{"5h", 62, now + 7980}, {"Week", 18, now + 363600}},
+                                     "Max 5×", "studio@example.com"));
+        config.rows.push_back(sample(ProviderKind::Antigravity,
+                                     {{"Gemini 5h", 8, now + 10980},
+                                      {"Gemini Week", 26, now + 532800},
+                                      {"Claude 5h", 83, now + 3120},
+                                      {"Claude Week", 59, now + 342000}},
+                                     "Ultra", "orbit@example.com"));
         for (bool light : {false, true}) {
             view.light = light;
             const std::wstring prefix = light ? L"light-" : L"dark-";
@@ -176,3 +172,16 @@ int renderAllPreviews(const std::wstring& directory) {
 }
 
 } // namespace qg
+
+namespace qg::test {
+int runAll();
+}
+
+int wmain(int argc, wchar_t** argv) {
+    if (argc == 1) return qg::test::runAll();
+    if (argc != 3 || std::wstring_view(argv[1]) != L"--render-previews") return 2;
+    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 1;
+    const auto result = qg::renderAllPreviews(argv[2]);
+    CoUninitialize();
+    return result;
+}

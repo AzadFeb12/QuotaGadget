@@ -27,6 +27,7 @@ enum class Action {
     ThemeLight,
     AutoUpdateClis,
     UpdateClis,
+    CliStatus,
     Hide,
     Quit
 };
@@ -48,7 +49,7 @@ struct Rect {
 struct Hit {
     Action action = Action::Surface;
     int index = -1;
-    std::wstring tip;
+    std::wstring_view tip;
 };
 enum class Mark {
     Box,
@@ -69,6 +70,12 @@ enum class Mark {
 };
 enum class Align { Left, Center, Right };
 struct Item {
+    Item();
+    Item(const Item&);
+    Item(Item&&) noexcept;
+    Item& operator=(const Item&);
+    Item& operator=(Item&&) noexcept;
+    ~Item();
     Mark mark{};
     Rect rect;
     Ink ink{};
@@ -77,6 +84,7 @@ struct Item {
     Align align{};
     std::wstring text;
     bool mono{};
+    bool wrap{};
     float sweep{}, fraction{};
     std::optional<uint32_t> rgb;
 };
@@ -86,6 +94,10 @@ struct Region {
     bool clipped{};
 };
 struct Layout {
+    Layout();
+    Layout(Layout&&) noexcept;
+    Layout& operator=(Layout&&) noexcept;
+    ~Layout();
     float width = 286, height{}, maxScroll{}, scroll{};
     bool light{};
     float cornerRadius = 16;
@@ -105,6 +117,9 @@ struct MenuItem {
 };
 std::array<MenuItem, 6> buildWidgetContextMenu(bool compact);
 std::wstring formatAccountTooltip(const AccountRow&, int64_t now);
+std::wstring formatTraySummary(const std::vector<AccountRow>&, int64_t now);
+std::wstring quotaWindowLabel(std::string_view name);
+std::wstring_view cliStatusText(const AppConfig&, const View&);
 Layout makeSettingsLayout(const AppConfig&, const View&);
 
 } // namespace qg

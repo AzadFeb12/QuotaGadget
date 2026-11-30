@@ -4,10 +4,13 @@
 
 namespace qg {
 
+POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap);
+Layout makeTooltipLayout(Surface&, std::wstring_view, bool light, float maxWidth, float maxHeight);
+
 class TooltipWindow {
 public:
     ~TooltipWindow();
-    void show(HWND owner, POINT anchor, UINT dpi, bool light, const std::wstring& text);
+    void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text);
     void hide();
     bool visible() const noexcept { return showing; }
 

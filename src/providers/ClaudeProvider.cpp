@@ -8,13 +8,13 @@ namespace qg {
 
 void provider::parseClaudeUsage(AccountQuota& q, const Json& j) {
     for (const auto& [key, name] : {std::pair{"five_hour", "5h"}, {"seven_day", "Week"}})
-        addPercent(q, name, j[key]["utilization"], parseIsoTimestamp(j[key]["resets_at"].text()));
+        addPercent(q, name, j[key]["utilization"], parseIsoTimestamp(j[key]["resets_at"].stringView()));
 }
 
 void provider::readClaudeIdentity(const Json& auth, const Json& metadata, AccountQuota& q) {
     const auto& oauth = auth["claudeAiOauth"];
     q.email = address(metadata["oauthAccount"]["emailAddress"]);
-    auto plan = oauth["subscriptionType"].text(), tier = oauth["rateLimitTier"].text();
+    auto plan = oauth["subscriptionType"].stringView(), tier = oauth["rateLimitTier"].stringView();
     if (plan == "max")
         q.tier = tier == "default_claude_max_5x" ? "Max 5×" : tier == "default_claude_max_20x" ? "Max 20×" : "Max";
     else
@@ -26,14 +26,14 @@ AccountQuota provider::historySample(const Json& history, int64_t now) {
     const Json* sample = nullptr;
     double newest = -1;
     if (v == 1 || v == 2)
-        for (auto& s : history["samples"].items) {
+        for (auto& s : history["samples"].items()) {
             auto t = s["t"].number(-1);
             if (t > newest) {
                 newest = t;
                 sample = &s;
             }
         }
-    if (!sample || newest / 1000 > static_cast<double>(now + 60) || (*sample)["org"].text().empty())
+    if (!sample || newest / 1000 > static_cast<double>(now + 60) || (*sample)["org"].stringView().empty())
         return failed("Quota unavailable");
     AccountQuota q;
     addPercent(q, "5h", (*sample)["u"]["fh"], 0);
@@ -58,9 +58,10 @@ std::vector<std::wstring> histories() {
     add(under(L"APPDATA", L"Claude"));
     const auto packages = under(L"LOCALAPPDATA", L"Packages");
     if (!packages.empty()) {
-        for (const auto& entry : listDirectory(packages))
+        visitDirectory(packages, [&](const DirectoryEntry& entry) {
             if (entry.directory && entry.name.starts_with(L"Claude_"))
                 add(joinPath(joinPath(packages, entry.name), L"LocalCache/Roaming/Claude"));
+        });
     }
     return paths;
 }
@@ -85,10 +86,11 @@ bool provider::hasClaudeHistory() {
 }
 
 provider::Reply provider::claudeUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send) {
-    auto token = auth["claudeAiOauth"]["accessToken"].text();
+    auto token = auth["claudeAiOauth"]["accessToken"].stringView();
     if (!visibleAscii(token)) return {};
     return send(L"api.anthropic.com", L"/api/oauth/usage",
-                L"Authorization: Bearer " + utf8ToWide(token) + L"\r\nanthropic-beta: oauth-2025-04-20", "", stop);
+                joinText({L"Authorization: Bearer ", utf8ToWide(token), L"\r\nanthropic-beta: oauth-2025-04-20"}),
+                "", stop);
 }
 std::wstring provider::findDesktopClaude() {
     const auto root = under(L"APPDATA", L"Claude/claude-code");
@@ -96,15 +98,15 @@ std::wstring provider::findDesktopClaude() {
     std::wstring latestPath;
     uint64_t latest = 0;
     const auto search = [&](const auto& self, const std::wstring& dir, int depth) -> void {
-        for (const auto& entry : listDirectory(dir)) {
-            if (entry.reparsePoint) continue;
+        visitDirectory(dir, [&](const DirectoryEntry& entry) {
+            if (entry.reparsePoint) return;
             const auto path = joinPath(dir, entry.name);
             if (entry.directory && depth < 4) self(self, path, depth + 1);
-            if (!entry.directory && _wcsicmp(entry.name.c_str(), L"claude.exe") == 0 && entry.modified >= latest) {
+            if (!entry.directory && equalPath(entry.name, L"claude.exe") && entry.modified >= latest) {
                 latest = entry.modified;
                 latestPath = path;
             }
-        }
+        });
     };
     search(search, root, 0);
     return latestPath;

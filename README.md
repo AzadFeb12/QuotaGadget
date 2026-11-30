@@ -27,9 +27,9 @@ Use a Windows x64 Visual Studio Native Tools shell with MSVC and the Windows SDK
 powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\v1-previews
 ~~~
 
-The script runs the native tests and writes `dist\QuotaGadget.exe`. It uses the Windows inbox Universal CRT and a checksum-pinned UPX build step. The verified x64 build is 193 KiB against a 300 KiB limit. Pass `-OutDir obj\stage` to build without replacing the current executable.
+The script runs the native tests and writes `dist\QuotaGadget.exe`. It links an unpacked x64 PE against the Windows inbox Universal CRT and enforces a 300 KiB limit. Pass `-OutDir obj\stage` to build without replacing the current executable.
 
-The preview option renders seven PNGs at 192 DPI with synthetic data. It covers Normal, Compact, and Settings in both themes and includes a tray icon sheet.
+The preview option uses the test executable to render seven PNGs at 192 DPI with synthetic data. It covers Normal, Compact, and Settings in both themes and includes a tray icon sheet.
 
 To inspect the gadget with synthetic data, point it at a separate settings file outside the normal application data folder. Isolated mode displays the sibling `cache.json`, skips live provider requests and sign-in, and saves preferences locally. The optional tray flag suppresses the notification icon.
 

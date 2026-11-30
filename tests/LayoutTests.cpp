@@ -76,11 +76,13 @@ void layoutTests() {
     view.scroll = 0;
     view.maxHeight = 960;
     layout = makeLayout(cfg, view);
-    const auto tip = layout.hit(25, 46).tip;
-    require(tip.starts_with(utf8ToWide(cfg.rows[0].quota.email) + L" · Codex · Pro"),
+    const auto account = layout.hit(25, 46);
+    require(account.index == 0 && account.action == Action::Detail, "hover targets the first account");
+    const auto tip = formatAccountTooltip(cfg.rows[account.index], view.now);
+    require(tip.starts_with(L"Codex · Pro\n" + utf8ToWide(cfg.rows[0].quota.email)),
             "full Unicode identity and tier are present");
-    require(tip.find(L"2 saved resets · exp. ") != tip.npos && tip.find(L"22% remaining · Resets ") != tip.npos &&
-                tip.find(L"(local)") != tip.npos,
+    require(tip.find(L"2 saved resets · exp. ") != tip.npos && tip.find(L"5h · 22% · in ") != tip.npos &&
+                tip.find(L" (") != tip.npos,
             "saved reset history and exact local times are present");
     require(tip.find(L"Cached quota") != tip.npos, "stale data is identified in the account tooltip");
 }

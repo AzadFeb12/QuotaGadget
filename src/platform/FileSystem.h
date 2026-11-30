@@ -4,6 +4,7 @@
 
 namespace qg {
 
+bool equalPath(std::wstring_view left, std::wstring_view right);
 bool fileExists(const std::wstring& path);
 bool directoryExists(const std::wstring& path);
 void createDirectories(const std::wstring& path);
@@ -21,12 +22,19 @@ std::string readFileBytes(const std::wstring& path);
 void writeFileAtomic(const std::wstring&, std::string_view);
 
 struct DirectoryEntry {
-    std::wstring name;
+    std::wstring_view name;
     uint64_t modified{};
     bool directory{};
     bool reparsePoint{};
 };
-std::vector<DirectoryEntry> listDirectory(const std::wstring& directory);
+// The entry's name is valid only for the duration of the callback.
+void visitDirectory(const std::wstring& directory, const void* context,
+                    void (*visit)(const void*, const DirectoryEntry&));
+template <class Visitor> void visitDirectory(const std::wstring& directory, const Visitor& visit) {
+    visitDirectory(directory, &visit, [](const void* context, const DirectoryEntry& entry) {
+        (*static_cast<const Visitor*>(context))(entry);
+    });
+}
 void removeTemporaryTree(const std::wstring& directory) noexcept;
 
 AppConfig loadConfigFile(const std::wstring&);
@@ -37,7 +45,6 @@ int64_t nowEpochSeconds();
 
 struct AppOptions {
     std::wstring config;
-    std::wstring previews;
     bool isolated = false;
     bool noTray = false;
     bool startup = false;

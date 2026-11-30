@@ -1,5 +1,5 @@
 #include "ui/Layout.h"
-#include "ui/Preview.h"
+#include "Preview.h"
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <algorithm>
@@ -130,13 +130,13 @@ void radialLayoutTests() {
     cfg.rows[0].quota.windows = {{"Week", 62, now + 6 * 86400 + 23 * 3600}, {"5h", 14, now + 4 * 3600 + 48 * 60}};
     cfg.rows[1].quota.error = "Sign in to see quota";
     cfg.rows[2].quota.windows = {
-        {"Claude/GPT 5h", 99, now + 42}, {"Gemini Week", 0, now + 42 * 60}, {"Claude/GPT Week", 12, now + 86400}};
+        {"Claude/GPT Week", 12, now + 86400}, {"Gemini Week", 0, now + 42 * 60}, {"Claude/GPT 5h", 99, now + 42}};
     cfg.rows[3].quota.email = "second@example.test";
     cfg.rows[3].quota.windows = {{"5h", 100, now + 30}};
     View view;
     view.now = now;
     const auto layout = makeLayout(cfg, view);
-    require(layout.width == 180 && layout.cornerRadius == 16 && layout.cards.empty(),
+    require(layout.width <= 160 && layout.cornerRadius == 16 && layout.cards.empty(),
             "the normal stack has a narrow frameless surface");
     std::vector<Item> arcs, icons, dividers;
     for (const auto& e : layout.items) {
@@ -166,6 +166,17 @@ void radialLayoutTests() {
                 std::all_of(dividers.begin(), dividers.end(),
                             [](const Item& i) { return i.mark == Mark::Box && i.rect.h == 1; }),
             "one hairline between adjacent accounts");
+    require(arcs.front().rect.y == 12 && layout.height - arcs.back().rect.y - 38 == 12,
+            "normal view has symmetric idle padding");
+    const auto labelX = [&](float y, std::wstring_view label) {
+        for (const auto& item : layout.items)
+            if (item.text == label && item.rect.y == y) return item.rect.x;
+        return -1.0f;
+    };
+    const auto first5h = labelX(textItem(layout, L"86%").rect.y, L"5h");
+    require(first5h >= 0 && first5h == labelX(textItem(layout, L"1%").rect.y, L"5h") &&
+                first5h == labelX(textItem(layout, L"88%").rect.y, L"Wk"),
+            "primary and Claude columns share a grid");
     const auto& longReset = textItem(layout, L"6d23h");
     const auto& week = textItem(layout, L"38%");
     const auto& lastPercent = textItem(layout, L"0%");
@@ -179,24 +190,22 @@ void radialLayoutTests() {
                     }),
             "right-aligned metrics include full countdowns");
     require(textItem(layout, L"Quota unavailable").ink == Ink::SecondaryText &&
-                textItem(layout, L"Claude/GPT").rect.y == textItem(layout, L"1%").rect.y &&
+                textItem(layout, L"Claude").rect.y == textItem(layout, L"1%").rect.y &&
                 textItem(layout, L"1%").rect.x == textItem(layout, L"100%").rect.x &&
                 textItem(layout, L"88%").rect.y > textItem(layout, L"1%").rect.y,
             "provider error and both secondary pool windows");
     require(std::none_of(layout.items.begin(), layout.items.end(),
-                         [](const Item& item) {
-                             return item.text == L"Max" || item.text == L"Claude" || item.text == L"second";
-                         }),
+                         [](const Item& item) { return item.text == L"Max" || item.text == L"second"; }),
             "tier and account labels stay in tooltips");
     auto lastTip = layout.hit(27, icons.back().rect.y + 8);
-    require(lastTip.action == Action::Detail && lastTip.index == 3 &&
-                lastTip.tip.starts_with(L"second@example.test") &&
-                lastTip.tip.find(L"Resets ") != lastTip.tip.npos,
+    require(lastTip.action == Action::Detail && lastTip.index == 3, "hit targets the last normal account");
+    const auto lastText = formatAccountTooltip(cfg.rows[lastTip.index], view.now);
+    require(lastText.find(L"\nsecond@example.test\n") != lastText.npos && lastText.find(L" (") != lastText.npos,
             "account identity and absolute reset timestamp");
     view.hovered = true;
     const auto hovered = makeLayout(cfg, view);
-    require(hovered.width == layout.width && hovered.height == layout.height &&
-                hovered.items.size() == layout.items.size() + 3,
+    require(hovered.width == layout.width && hovered.height == layout.height + 16 &&
+                hovered.items.size() == layout.items.size() + 4,
             "hover controls overlay unchanged geometry");
     for (const auto& control : hovered.regions) {
         if (control.hit.action == Action::Detail) continue;
@@ -206,26 +215,26 @@ void radialLayoutTests() {
                     !hovered.togglesOnDoubleClick(x, y, view.face),
                 "hover controls have separate hit targets above the rows");
     }
-    require(layout.hit(113, 15).action == Action::Surface && hovered.hit(113, 15).action == Action::Refresh &&
-                hovered.hit(135, 15).action == Action::ToggleCompact && hovered.hit(135, 15).tip == L"Compact" &&
-                hovered.hit(157, 15).action == Action::Settings,
+    require(layout.hit(90, 8).action == Action::Surface && hovered.hit(90, 15).action == Action::Refresh &&
+                hovered.hit(112, 15).action == Action::ToggleCompact && hovered.hit(112, 15).tip == L"Compact" &&
+                hovered.hit(134, 15).action == Action::Settings,
             "only hovering reveals the three normal controls");
-    require(hovered.togglesOnDoubleClick(27, icons.back().rect.y + 8, view.face) &&
+    require(hovered.togglesOnDoubleClick(27, icons.back().rect.y + 24, view.face) &&
                 layout.togglesOnDoubleClick(135, 15, view.face) &&
-                !layout.togglesOnDoubleClick(180, 15, view.face),
+                !layout.togglesOnDoubleClick(156, 15, view.face),
             "double-click anywhere on the normal body toggles compact mode");
     view.maxHeight = 100;
     view.scroll = 9999;
     const auto scrolled = makeLayout(cfg, view);
     require(scrolled.height == 100 && scrolled.scroll == scrolled.maxScroll && scrolled.hit(27, 77).index == 3 &&
-                scrolled.hit(113, 15).action == Action::Refresh,
+                scrolled.hit(90, 15).action == Action::Refresh,
             "long account lists scroll under stationary hover controls");
 
     cfg.compact = true;
     view.scroll = 0;
     view.hovered = false;
     const auto compact = makeLayout(cfg, view);
-    require(compact.height == 42 && compact.cornerRadius == 21 && compact.maxScroll == 0 && compact.cards.empty(),
+    require(compact.height == 40 && compact.cornerRadius == 20 && compact.maxScroll == 0 && compact.cards.empty(),
             "compact is a single frameless capsule with no reorder slots");
     std::vector<Item> microArcs, microIcons;
     for (const auto& item : compact.items) {
@@ -247,11 +256,12 @@ void radialLayoutTests() {
         const auto& icon = microIcons[i];
         const auto itemTip = compact.hit(icon.rect.x + 6, 21);
         require(icon.rect.y == microIcons.front().rect.y && (i == 0 || icon.rect.x > microIcons[i - 1].rect.x) &&
-                    itemTip.index == static_cast<int>(i) && itemTip.tip == layout.hit(27, icons[i].rect.y + 8).tip,
+                    itemTip.index == static_cast<int>(i) &&
+                    itemTip.index == layout.hit(27, icons[i].rect.y + 8).index,
                 "compact items flow horizontally and reuse complete account tooltips");
     }
     const auto& compactWeek = textItem(compact, L"38%");
-    require(compactWeek.rect.x == microArcs.front().rect.x + 31 && compactWeek.bold && compactWeek.mono &&
+    require(compactWeek.rect.x == microArcs.front().rect.x + 29 && compactWeek.bold && compactWeek.mono &&
                 compactWeek.rgb == week.rgb && textItem(compact, L"0%").rgb == lastPercent.rgb &&
                 textItem(compact, L"—").ink == Ink::SecondaryText &&
                 std::none_of(compact.items.begin(), compact.items.end(),
@@ -279,7 +289,7 @@ void radialLayoutTests() {
     view.scroll = 0;
     const auto secondaryOnly = makeLayout(cfg, view);
     require(textItem(secondaryOnly, L"Gemini unavailable").rect.h == 38 &&
-                textItem(secondaryOnly, L"56%").rect.y == textItem(secondaryOnly, L"Claude/GPT").rect.y,
+                textItem(secondaryOnly, L"56%").rect.y == textItem(secondaryOnly, L"Claude").rect.y,
             "a secondary-only Antigravity account reports both pool states");
     constexpr std::array positions{0.f, .2f, .42f, .68f, 1.f};
     constexpr std::array<uint32_t, 5> dark{0xf38ba8, 0xfab387, 0xf9e2af, 0xaee4a2, 0x94e3ae};

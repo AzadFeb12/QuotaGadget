@@ -17,7 +17,14 @@ void GadgetWindow::hover(LPARAM point) {
     if (captured) return;
     POINT anchor{GET_X_LPARAM(point) + pixels(12), GET_Y_LPARAM(point) + pixels(18)};
     ClientToScreen(hwnd, &anchor);
-    tooltip.show(hwnd, anchor, dpi, view.light, hit(point).tip);
+    const auto target = hit(point);
+    if (target.index >= 0 && (target.action == Action::Detail || target.action == Action::ReorderAccount)) {
+        const auto& row = config.rows.at(static_cast<size_t>(target.index));
+        tooltip.show(hwnd, anchor, dpi, view.light, formatAccountTooltip(row, view.now));
+    } else {
+        const auto text = target.action == Action::CliStatus ? cliStatusText(config, view) : target.tip;
+        tooltip.show(hwnd, anchor, dpi, view.light, text);
+    }
 }
 
 bool GadgetWindow::showsHoverControls() const {

@@ -15,6 +15,10 @@ struct AppConfig {
     unsigned cliUpdateRetryMask{};
     std::string theme = "auto";
     Json original = Json::object();
+    AppConfig();
+    AppConfig(AppConfig&&) noexcept;
+    AppConfig& operator=(AppConfig&&) noexcept;
+    ~AppConfig();
     bool lightTheme(bool appsUseLightTheme) const {
         return theme == "light" || (theme == "auto" && appsUseLightTheme);
     }

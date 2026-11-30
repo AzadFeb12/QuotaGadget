@@ -231,6 +231,26 @@ void cliSettingsTests() {
     auto layout = makeLayout(config, view);
     require(hasAction(layout, Action::AutoUpdateClis) && hasAction(layout, Action::UpdateClis),
             "manual check works with auto off");
+    const auto control = [&](Action action) {
+        const auto region = std::find_if(layout.regions.begin(), layout.regions.end(),
+                                         [&](const Region& item) { return item.hit.action == action; });
+        require(region != layout.regions.end(), "settings control exists");
+        return region->rect;
+    };
+    const auto autoRow = control(Action::AutoUpdateClis);
+    const auto preference = control(Action::StartWithWindows);
+    const auto update = control(Action::UpdateClis);
+    const auto toggle = [&](const Rect& row) {
+        const auto item = std::find_if(layout.items.begin(), layout.items.end(), [&](const Item& child) {
+            return child.mark == Mark::Box && child.rect.w == 32 && child.rect.h == 18 &&
+                   child.rect.y == row.y + 8;
+        });
+        require(item != layout.items.end(), "settings toggle exists");
+        return item->rect;
+    };
+    require(toggle(autoRow).x == toggle(preference).x &&
+                toggle(autoRow).x + toggle(autoRow).w == update.x + update.w && update.y >= autoRow.y + autoRow.h,
+            "CLI controls share the other settings toggles' right edge on separate rows");
     view.updatingClis = true;
     layout = makeLayout(config, view);
     require(!hasAction(layout, Action::UpdateClis) &&

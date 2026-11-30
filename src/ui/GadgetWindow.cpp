@@ -56,7 +56,10 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             view.spin = std::fmod(view.spin + 14.4f, 360.0f);
             arrange();
         } else if (wp == clockTimer) {
-            arrange();
+            if (IsWindowVisible(hwnd))
+                arrange();
+            else
+                view.now = nowEpochSeconds();
             updateTray();
         }
         return 0;
@@ -109,7 +112,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         SetCapture(hwnd);
         return 0;
     case WM_CONTEXTMENU:
-        if (!captured && view.face == Face::Gadget) {
+        if (!captured) {
             POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             if (point.x == -1 && point.y == -1) {
                 RECT bounds{};
@@ -119,6 +122,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             widgetMenu(point);
         }
         return 0;
+    case WM_RBUTTONDOWN:
+        clearTip();
+        break;
+    case WM_ACTIVATEAPP:
+        if (!wp) clearTip();
+        break;
     case WM_RBUTTONUP:
         return DefWindowProcW(hwnd, msg, wp, lp);
     case WM_MOUSEMOVE:
@@ -210,10 +219,12 @@ int GadgetWindow::show(HINSTANCE module) {
     auto position = [&](std::optional<double> v, int fallback) {
         return v ? static_cast<int>(std::clamp(*v * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
     };
+    const auto initial = makeLayout(config, view);
+    const auto width = pixels(initial.width);
     DWORD style = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | (config.alwaysOnTop ? WS_EX_TOPMOST : 0);
     if (!CreateWindowExW(style, windowClass, L"QuotaGadget", WS_POPUP,
-                         position(config.left, GetSystemMetrics(SM_CXSCREEN) - pixels(306)),
-                         position(config.top, pixels(20)), pixels(286), pixels(80), nullptr, nullptr, module,
+                         position(config.left, GetSystemMetrics(SM_CXSCREEN) - width - pixels(20)),
+                         position(config.top, pixels(20)), width, pixels(initial.height), nullptr, nullptr, module,
                          this))
         return 1;
     dpi = GetDpiForWindow(hwnd);

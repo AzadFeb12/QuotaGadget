@@ -80,7 +80,7 @@ void drawArc(ID2D1RenderTarget* target, const Item& e, bool light) {
         return D2D1::Point2F(e.radius * std::cos(a), e.radius * std::sin(a));
     };
     const auto first = point(0), tip = point(e.fraction), last = point(1);
-    std::vector<uint32_t> pixels(static_cast<size_t>(width) * height);
+    auto pixels = std::make_unique<uint32_t[]>(static_cast<size_t>(width) * height);
     for (UINT y = 0; y < height; ++y) {
         for (UINT x = 0; x < width; ++x) {
             const float dx = (left + static_cast<float>(x) + .5f) * pixelX - cx;
@@ -126,7 +126,7 @@ void drawArc(ID2D1RenderTarget* target, const Item& e, bool light) {
     ComPtr<ID2D1Bitmap> bitmap;
     const auto properties = D2D1::BitmapProperties(
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), dpiX, dpiY);
-    check(target->CreateBitmap({width, height}, pixels.data(), width * 4, properties, &bitmap));
+    check(target->CreateBitmap({width, height}, pixels.get(), width * 4, properties, &bitmap));
     const auto rect = D2D1::RectF(left * pixelX, top * pixelY, (left + static_cast<float>(width)) * pixelX,
                                   (top + static_cast<float>(height)) * pixelY);
     target->DrawBitmap(bitmap.Get(), rect, 1, D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);

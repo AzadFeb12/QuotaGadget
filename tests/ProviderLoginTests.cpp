@@ -21,9 +21,9 @@ void providerLoginTests() {
     const auto fake = t.dir / L"bin/codex.cmd";
     writeFileAtomic(fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\nif /i \"%1\" neq "
                           "\"login\" exit /b 2\r\necho ok>success.txt\r\n");
-    AccountSpec a{ProviderKind::Codex, t.dir / L"profiles" / L"00112233445566778899aabbccddeeff"};
+    AccountSpec a{ProviderKind::Codex, (t.dir / L"profiles" / L"00112233445566778899aabbccddeeff").native()};
     check(login(a, t.dir, {}) && fs::exists(joinPath(a.profileDir, L"success.txt")), "isolated Codex login home");
-    check(!login({ProviderKind::Codex, t.dir / L".codex"}, t.dir, {}), "refuse default login write");
+    check(!login({ProviderKind::Codex, (t.dir / L".codex").native()}, t.dir, {}), "refuse default login write");
     writeFileAtomic(joinPath(a.profileDir, L"auth.json"), R"({"tokens":{"account_id":"synthetic-account-id"}})");
     writeFileAtomic(
         fake, "@echo off\r\nif /i \"%CD%\" neq \"%CODEX_HOME%\" exit /b 1\r\n"
@@ -44,7 +44,7 @@ if ($ready.method -ne 'initialized' -or $request.id -ne 2 -or $request.method -n
     check(quota && quota->windows.size() == 2 && quota->windows[0].name == "5h" &&
               quota->windows[0].usedPercent == 15 && quota->windows[1].name == "Week" && quota->tier == "Pro",
           "read rate limits over the isolated Codex CLI's JSON-RPC pipes");
-    check(!provider::fetchCodexCli({ProviderKind::Codex, t.dir / L".codex"}, t.dir, {}),
+    check(!provider::fetchCodexCli({ProviderKind::Codex, (t.dir / L".codex").native()}, t.dir, {}),
           "refuse to start a read for the default Codex profile");
     AccountSpec b{ProviderKind::Claude, a.profileDir};
     writeFileAtomic(joinPath(b.profileDir, L".claude.json"),

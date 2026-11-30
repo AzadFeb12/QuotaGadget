@@ -88,9 +88,9 @@ void daemonFetch(const fs::path& root) {
     bool served = false;
     std::jthread thread([&] {
         served = serve(server.s, first, "RetrieveUserQuotaSummary", R"({"response":{"groups":[{"buckets":[
+            {"bucketId":"gemini-weekly","remainingFraction":1},
             {"bucketId":"gemini-5h","remainingFraction":0.5,"resetTime":"2030-01-01T00:00:00Z"},
-            {"bucketId":"gemini-weekly","remainingFraction":1},{"bucketId":"3p-5h","remainingFraction":0},
-            {"bucketId":"3p-weekly","remainingFraction":0.75},{"bucketId":"3p-weekly","remainingFraction":0.9}]}]}})") &&
+            {"bucketId":"3p-weekly","remainingFraction":0.75},{"bucketId":"3p-5h","remainingFraction":0},{"bucketId":"3p-weekly","remainingFraction":0.9}]}]}})") &&
                  serve(server.s, second, "GetUserStatus", R"({"userStatus":{"email":"demo@example.com",
                    "planStatus":{"planInfo":{"planName":"Ultra"}},
                    "cascadeModelConfigData":{"clientModelConfigs":[{"label":"Gemini Pro","quotaInfo":{"remainingFraction":0}}]}}})");
@@ -101,8 +101,8 @@ void daemonFetch(const fs::path& root) {
     check(served && q.error.empty() && q.tier == "Ultra" && q.email == "demo@example.com" &&
               q.windows.size() == 4 && q.windows[0].name == "Gemini 5h" && q.windows[0].usedPercent == 50 &&
               q.windows[0].resetEpoch == 1893456000 && q.windows[1].name == "Gemini Week" &&
-              q.windows[1].usedPercent == 0 && q.windows[2].name == "Claude/GPT 5h" &&
-              q.windows[2].usedPercent == 100 && q.windows[3].name == "Claude/GPT Week" &&
+              q.windows[1].usedPercent == 0 && q.windows[2].name == "Claude 5h" &&
+              q.windows[2].usedPercent == 100 && q.windows[3].name == "Claude Week" &&
               q.windows[3].usedPercent == 25,
           "daemon RPC pair and dual-pool summary precedence");
 }
@@ -170,8 +170,9 @@ void oauthTests() {
                   readFileBytes(joinPath(defaults.profileDir, filename)) == auth,
               "401 never refreshes or writes a default profile");
         const AccountSpec owned{
-            p, t.dir / L"profiles" /
-                   (codex ? L"00112233445566778899aabbccddeeff" : L"11223344556677889900aabbccddeeff")};
+            p, (t.dir / L"profiles" /
+                (codex ? L"00112233445566778899aabbccddeeff" : L"11223344556677889900aabbccddeeff"))
+                   .native()};
         writeFileAtomic(joinPath(owned.profileDir, filename), auth);
         oauth = {p};
         const auto quota = provider::fetchOAuth(owned, t.dir, {}, fakeOAuth);
@@ -203,11 +204,11 @@ void desktopHistoryTests() {
     auto writeHistory = [](const fs::path& path, int version, int64_t ago, int weekly) {
         auto history = Json::parse(R"({"samples":[{"org":"fixture","u":{"fh":14}}]})");
         history.set("version", Json::num(version));
-        auto entry = history["samples"].items.front();
+        auto entry = history["samples"].items().front();
         entry.set("t", Json::num(static_cast<double>((nowEpochSeconds() - ago) * 1000)));
         entry.set("u", Json::parse("{\"fh\":14,\"sd\":" + std::to_string(weekly) + "}"));
         auto samples = Json::array();
-        samples.items.push_back(std::move(entry));
+        samples.push(std::move(entry));
         history.set("samples", std::move(samples));
         writeFileAtomic(path, history.dump());
     };
@@ -222,7 +223,7 @@ void desktopHistoryTests() {
     q = fetchQuota(defaults, t.dir, false, {});
     check(q.windows.empty() && q.error == "Open Claude Desktop to refresh",
           "desktop fallback shows stale guidance");
-    AccountSpec owned{ProviderKind::Claude, t.dir / L"profiles/00112233445566778899aabbccddeeff"};
+    AccountSpec owned{ProviderKind::Claude, (t.dir / L"profiles/00112233445566778899aabbccddeeff").native()};
     check(fetchQuota(owned, t.dir, false, {}).error == "Sign in to load quota",
           "owned Claude never uses default history");
 }

@@ -98,8 +98,8 @@ CliUpdateSummary summarizeCliUpdates(const Results& results) {
         switch (result.status) {
         case CliUpdateStatus::Upgraded:
             ++updated;
-            upgrade = std::wstring(name(providers[i])) + L" " + utf8ToWide(result.before) + L" → " +
-                      utf8ToWide(result.after);
+            upgrade =
+                joinText({name(providers[i]), L" ", utf8ToWide(result.before), L" → ", utf8ToWide(result.after)});
             break;
         case CliUpdateStatus::UpToDate:
             ++current;
@@ -123,10 +123,13 @@ CliUpdateSummary summarizeCliUpdates(const Results& results) {
         if (!summary.message.empty()) summary.message += L" · ";
         summary.message += part;
     };
-    if (updated) append(L"Updated " + (updated == 1 ? upgrade : std::to_wstring(updated) + L" CLIs"));
-    if (!skipped.empty()) append((summary.message.empty() ? L"Skipped " : L"skipped ") + skipped + L" (in use)");
-    if (failed) append((summary.message.empty() ? L"Failed " : L"failed ") + std::to_wstring(failed));
-    if (current && (!skipped.empty() || failed)) append(std::to_wstring(current) + L" up to date");
+    if (updated)
+        append(updated == 1 ? joinText({L"Updated ", upgrade})
+                            : joinText({L"Updated ", wideNumber(updated), L" CLIs"}));
+    if (!skipped.empty())
+        append(joinText({summary.message.empty() ? L"Skipped " : L"skipped ", skipped, L" (in use)"}));
+    if (failed) append(joinText({summary.message.empty() ? L"Failed " : L"failed ", wideNumber(failed)}));
+    if (current && (!skipped.empty() || failed)) append(joinText({wideNumber(current), L" up to date"}));
     if (summary.message.empty())
         summary.message = current   ? L"CLIs up to date"
                           : desktop ? L"Desktop apps manage these CLIs"
@@ -167,10 +170,21 @@ std::wstring formatCountdown(int64_t end, int64_t now) {
     if (end <= now) return L"due";
     const auto minutes = (end - now) / 60;
     if (!minutes) return L"<1m";
-    auto pair = [](int64_t n) { return (n < 10 ? L"0" : L"") + std::to_wstring(n); };
-    if (minutes >= 1440) return std::to_wstring(minutes / 1440) + L"d" + pair(minutes / 60 % 24) + L"h";
-    if (minutes >= 60) return std::to_wstring(minutes / 60) + L"h" + pair(minutes % 60) + L"m";
-    return std::to_wstring(minutes) + L"m";
+    std::wstring result;
+    if (minutes >= 1440) {
+        appendNumber(result, minutes / 1440);
+        result += L'd';
+        appendNumber(result, minutes / 60 % 24, 2);
+        result += L'h';
+    } else {
+        if (minutes >= 60) {
+            appendNumber(result, minutes / 60);
+            result += L'h';
+        }
+        appendNumber(result, minutes % 60, minutes >= 60 ? 2 : 1);
+        result += L'm';
+    }
+    return result;
 }
 
 int remainingPercent(const QuotaWindow& w) {

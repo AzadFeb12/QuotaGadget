@@ -1,4 +1,5 @@
 #include "System.h"
+#include "core/Types.h"
 #include <shellapi.h>
 #include <string>
 
@@ -17,7 +18,7 @@ bool setWindowsStartup(bool enable) {
     wchar_t path[32768];
     const auto size = GetModuleFileNameW(nullptr, path, static_cast<DWORD>(std::size(path)));
     if (!size || size >= std::size(path)) return false;
-    const auto command = L"\"" + std::wstring(path, size) + L"\" --startup";
+    const auto command = joinText({L"\"", std::wstring_view(path, size), L"\" --startup"});
     return RegSetValueExW(key.value, L"QuotaGadget", 0, REG_SZ, reinterpret_cast<const BYTE*>(command.c_str()),
                           static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) == ERROR_SUCCESS;
 }

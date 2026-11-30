@@ -1,4 +1,5 @@
 #include "FileSystem.h"
+#include "core/Error.h"
 #include "Handles.h"
 #include <objbase.h>
 #include <chrono>
@@ -7,15 +8,11 @@
 namespace qg {
 namespace {
 [[noreturn]] void invalidPath() {
-    throw std::runtime_error("Invalid gadget data or path");
+    fail("Invalid gadget data or path");
 }
 
 bool missing(DWORD error) {
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
-}
-
-bool equalPath(const std::wstring& left, const std::wstring& right) {
-    return CompareStringOrdinal(left.c_str(), -1, right.c_str(), -1, TRUE) == CSTR_EQUAL;
 }
 
 std::wstring protectedHome(const wchar_t* key, std::wstring_view child) {
@@ -24,6 +21,12 @@ std::wstring protectedHome(const wchar_t* key, std::wstring_view child) {
     return joinPath(root, child);
 }
 } // namespace
+
+bool equalPath(std::wstring_view left, std::wstring_view right) {
+    if (left.empty() || right.empty()) return left.empty() && right.empty();
+    return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
+                                static_cast<int>(right.size()), TRUE) == CSTR_EQUAL;
+}
 
 std::wstring environment(const wchar_t* key) {
     const auto required = GetEnvironmentVariableW(key, nullptr, 0);
@@ -118,25 +121,24 @@ std::wstring gadgetHomeDir() {
     return protectedHome(L"APPDATA", L"QuotaGadget");
 }
 
-std::vector<DirectoryEntry> listDirectory(const std::wstring& directory) {
+void visitDirectory(const std::wstring& directory, const void* context,
+                    void (*visit)(const void*, const DirectoryEntry&)) {
     WIN32_FIND_DATAW data{};
     FindHandle search(FindFirstFileW(joinPath(directory, L"*").c_str(), &data));
-    std::vector<DirectoryEntry> entries;
-    if (!search) return entries;
+    if (!search) return;
     do {
         std::wstring_view name(data.cFileName);
         if (name == L"." || name == L"..") continue;
         const auto time =
             (uint64_t(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
-        entries.push_back({std::wstring(name), time, (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
-                           (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0});
+        visit(context, {name, time, (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0,
+                        (data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0});
     } while (FindNextFileW(search.value, &data));
-    return entries;
 }
 
 void removeTemporaryTree(const std::wstring& directory) noexcept {
     try {
-        for (const auto& entry : listDirectory(directory)) {
+        visitDirectory(directory, [&](const DirectoryEntry& entry) {
             const auto child = joinPath(directory, entry.name);
             if (entry.directory) {
                 if (entry.reparsePoint)
@@ -145,7 +147,7 @@ void removeTemporaryTree(const std::wstring& directory) noexcept {
                     removeTemporaryTree(child);
             } else
                 DeleteFileW(child.c_str());
-        }
+        });
         RemoveDirectoryW(directory.c_str());
     } catch (...) {
     }
@@ -175,7 +177,7 @@ std::string readFileBytes(const std::wstring& path) {
 void writeFileAtomic(const std::wstring& path, std::string_view data) {
     if (!isSafeIsolatedPath(path) || data.size() > MAXDWORD) invalidPath();
     createDirectories(parentPath(path));
-    const auto temp = path + randomPathId() + L".tmp";
+    const auto temp = joinText({path, randomPathId(), L".tmp"});
     KernelHandle file(
         CreateFileW(temp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr));
     if (!file) invalidPath();
@@ -241,27 +243,23 @@ AppOptions parseAppOptions(int argc, wchar_t* argv[]) {
             options.startup = true;
         else if (arg == L"--config" && i + 1 < argc)
             options.config = normalizeFullPath(argv[++i]);
-        else if (arg == L"--render-previews" && i + 1 < argc)
-            options.previews = normalizeFullPath(argv[++i]);
         else
-            throw std::runtime_error("Invalid arguments");
+            fail("Invalid arguments");
     }
     if (options.isolated == options.config.empty() || (options.noTray && !options.isolated))
-        throw std::runtime_error("Isolated mode requires a config path");
-    if (!options.previews.empty()) return options;
+        fail("Isolated mode requires a config path");
     if (options.isolated) {
         const std::wstring protectedDirs[]{gadgetHomeDir(), defaultProfileDir(ProviderKind::Codex),
                                            defaultProfileDir(ProviderKind::Claude)};
         if (!isSafeIsolatedPath(options.config) ||
             !isSafeIsolatedPath(joinPath(parentPath(options.config), L"cache.json")))
-            throw std::runtime_error("Choose an isolated folder");
+            fail("Choose an isolated folder");
         for (auto path = options.config;; path = parentPath(path)) {
             for (const auto& dir : protectedDirs)
-                if (equalPath(path, dir)) throw std::runtime_error("Choose an isolated folder");
+                if (equalPath(path, dir)) fail("Choose an isolated folder");
             if (path == pathRoot(path)) break;
         }
-        if (equalPath(fileName(options.config), L"cache.json"))
-            throw std::runtime_error("Choose a distinct config file");
+        if (equalPath(fileName(options.config), L"cache.json")) fail("Choose a distinct config file");
     } else
         options.config = joinPath(gadgetHomeDir(), L"accounts.json");
     return options;

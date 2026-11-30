@@ -57,7 +57,6 @@ private:
     Hit hit(LPARAM) const;
     void arrange(bool transition = false);
     void theme();
-    std::wstring summary() const;
     void updateTray();
     void visibility(bool);
     void trayMenu();

@@ -1,4 +1,5 @@
 #include "GadgetWindow.h"
+#include "core/Scheduler.h"
 #include <windowsx.h>
 #include <algorithm>
 #include <cmath>
@@ -48,25 +49,33 @@ void GadgetWindow::theme() {
     lightTray = systemUsesLightTheme(L"SystemUsesLightTheme");
     applyFramelessChrome(hwnd, view.light);
 }
-std::wstring GadgetWindow::summary() const {
+std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now) {
     std::wstring result = L"Quota";
-    for (size_t i = 0; i < config.rows.size() && result.size() < 127; ++i) {
-        auto& row = config.rows[i];
-        result += L"\n" + utf8ToWide(shortAccountLabel(config.rows, i)) + L" ";
+    for (size_t i = 0; i < rows.size() && result.size() < 127; ++i) {
+        const auto& row = rows[i];
+        result += L'\n';
+        result += utf8ToWide(shortAccountLabel(rows, i));
+        result += L' ';
         if (row.quota.windows.empty()) {
             result += L"—";
             continue;
         }
         int64_t next = 0;
-        for (auto& w : row.quota.windows) {
-            result += utf8ToWide(w.name) + L" " + std::to_wstring(std::lround(100 - w.usedPercent)) + L"% ";
-            if (w.resetEpoch > view.now && (!next || w.resetEpoch < next)) next = w.resetEpoch;
-        }
+        forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
+            result += quotaWindowLabel(w.name);
+            result += L' ';
+            appendNumber(result, remainingPercent(w));
+            result += L"% ";
+            if (w.resetEpoch > now && (!next || w.resetEpoch < next)) next = w.resetEpoch;
+        });
         if (next) {
             tm local{};
             if (localtime_s(&local, &next) == 0) {
                 wchar_t stamp[32];
-                if (wcsftime(stamp, 32, L"%a %H:%M", &local)) result += L"· " + std::wstring(stamp);
+                if (wcsftime(stamp, 32, L"%a %H:%M", &local)) {
+                    result += L"· ";
+                    result += stamp;
+                }
             }
         }
     }
@@ -74,7 +83,7 @@ std::wstring GadgetWindow::summary() const {
 }
 void GadgetWindow::updateTray() {
     if (options.noTray || closing) return;
-    tray.update(hwnd, dpi, trayEvent, lightTray, summary().c_str());
+    tray.update(hwnd, dpi, trayEvent, lightTray, formatTraySummary(config.rows, view.now).c_str());
 }
 void GadgetWindow::visibility(bool show) {
     if (!show && !tray) {

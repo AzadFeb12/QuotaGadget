@@ -1,6 +1,7 @@
 #include "ProviderCommon.h"
 #include "platform/Process.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <stdexcept>
 #include <wincred.h>
@@ -12,10 +13,11 @@ using namespace provider;
 bool enabled(const Json& j) {
     return !j["disabled"].flag() && j["enabled"].flag(true);
 }
-void addFraction(AccountQuota& q, const std::string& name, const Json& bucket, bool desktop) {
+void addFraction(AccountQuota& q, std::string_view name, const Json& bucket, bool desktop) {
     const double n = bucket[desktop ? "remainingFraction" : "remaining_fraction"].number(-1);
     if (name.empty() || !enabled(bucket) || !(n >= 0 && n <= 1)) return;
-    QuotaWindow w{name, 100 * (1 - n), parseIsoTimestamp(bucket[desktop ? "resetTime" : "reset_time"].text())};
+    QuotaWindow w{name, 100 * (1 - n),
+                  parseIsoTimestamp(bucket[desktop ? "resetTime" : "reset_time"].stringView())};
     auto it =
         std::find_if(q.windows.begin(), q.windows.end(), [&](const QuotaWindow& a) { return a.name == name; });
     if (it == q.windows.end())
@@ -24,37 +26,42 @@ void addFraction(AccountQuota& q, const std::string& name, const Json& bucket, b
         *it = std::move(w);
 }
 void groups(AccountQuota& q, const Json& data, bool desktop) {
-    for (const auto& group : data.items) {
-        auto pool = group[desktop ? "displayName" : "name"].text();
+    for (const auto& group : data.items()) {
+        auto pool = group[desktop ? "displayName" : "name"].stringView();
         if (pool == "Gemini Models")
             pool = "Gemini";
         else if (pool == "Claude and GPT models")
-            pool = "Claude/GPT";
+            pool = "Claude";
         else if (desktop || !plainText(pool))
-            pool.clear();
-        for (const auto& b : group["buckets"].items) {
-            auto id = b["bucketId"].text(), period = b["window"].text();
-            std::string name;
+            pool = {};
+        for (const auto& b : group["buckets"].items()) {
+            auto id = b["bucketId"].stringView();
+            auto period = b["window"].stringView();
+            std::string_view name;
             if (desktop && id == "gemini-5h")
                 name = "Gemini 5h";
             else if (desktop && id == "gemini-weekly")
                 name = "Gemini Week";
             else if (desktop && id == "3p-5h")
-                name = "Claude/GPT 5h";
+                name = "Claude 5h";
             else if (desktop && id == "3p-weekly")
-                name = "Claude/GPT Week";
-            else if (!pool.empty() &&
-                     (period == "5h" || period == "weekly" || (!desktop && !period.empty() && plainText(period))))
-                name = pool + " " + (period == "weekly" ? "Week" : period);
-            addFraction(q, name, b, desktop);
+                name = "Claude Week";
+            else if (!pool.empty() && (period == "5h" || period == "weekly" ||
+                                       (!desktop && !period.empty() && plainText(period)))) {
+                std::string qualified(pool);
+                qualified += ' ';
+                qualified += period == "weekly" ? "Week" : period;
+                addFraction(q, qualified, b, desktop);
+            }
+            if (!name.empty()) addFraction(q, name, b, desktop);
         }
     }
 }
 std::string formatTier(const Json& tier) {
-    auto id = tier["id"].text();
+    auto id = tier["id"].stringView();
     if (id.size() > 8 && id.starts_with("g1-") && id.ends_with("-tier")) {
         auto name = normalizePlan(id.substr(3, id.size() - 8));
-        if (!name.empty()) return name;
+        if (!name.empty()) return std::string(name);
     }
     auto name = tier["name"].text();
     constexpr std::string_view prefix = "Google AI ";
@@ -64,32 +71,40 @@ std::string formatTier(const Json& tier) {
     if (name == "Ultra (20x)") return "Ultra 20×";
     return name;
 }
-std::vector<std::wstring> hubs() {
-    std::vector<std::pair<uint64_t, std::wstring>> matches;
+struct HubFile {
+    uint64_t modified{};
+    std::wstring path;
+};
+std::array<HubFile, 10> hubs() {
+    std::array<HubFile, 10> matches;
     for (auto dir : {under(L"USERPROFILE", L".gemini/antigravity/daemon"),
                      under(L"LOCALAPPDATA", L"Antigravity/daemon"), under(L"APPDATA", L"Antigravity/daemon")}) {
         if (dir.empty() || !isSafeIsolatedPath(dir)) continue;
-        for (const auto& entry : listDirectory(dir)) {
+        visitDirectory(dir, [&](const DirectoryEntry& entry) {
             if (entry.directory || entry.reparsePoint || !entry.name.starts_with(L"hub_") ||
-                fileExtension(entry.name) != L".json")
-                continue;
-            matches.emplace_back(entry.modified, joinPath(dir, entry.name));
-        }
+                !entry.name.ends_with(L".json"))
+                return;
+            auto path = joinPath(dir, entry.name);
+            for (size_t index = 0; index < matches.size(); ++index) {
+                auto& match = matches[index];
+                if (match.path.empty() || entry.modified > match.modified ||
+                    (entry.modified == match.modified && path >= match.path)) {
+                    for (auto last = matches.size() - 1; last > index; --last)
+                        matches[last] = std::move(matches[last - 1]);
+                    match = {entry.modified, std::move(path)};
+                    break;
+                }
+            }
+        });
     }
-    std::sort(matches.rbegin(), matches.rend());
-    std::vector<std::wstring> files;
-    for (const auto& [mtime, path] : matches) {
-        files.push_back(path);
-        if (files.size() == 10) break;
-    }
-    return files;
+    return matches;
 }
 Json liveHub(const std::wstring& path) {
     try {
         if (!isSafeIsolatedPath(path) || fileSize(path) > 65536) return {};
         auto j = parseFileBytes(readFileBytes(path));
         auto pid = integer(j["pid"], UINT32_MAX);
-        if (pid <= 0 || !visibleAscii(j["csrfToken"].text()) ||
+        if (pid <= 0 || !visibleAscii(j["csrfToken"].stringView()) ||
             (integer(j["httpPort"], 65535) <= 0 && integer(j["httpsPort"], 65535) <= 0))
             return {};
         KernelHandle proc(OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid)));
@@ -102,7 +117,7 @@ Json liveHub(const std::wstring& path) {
 }
 } // namespace
 void provider::parseAntigravityUsage(AccountQuota& quota, const Json& json) {
-    if (json["status"].text() == "SUCCESS" && json["command"]["name"].text() == "usage")
+    if (json["status"].stringView() == "SUCCESS" && json["command"]["name"].stringView() == "usage")
         groups(quota, json["command"]["data"]["groups"], false);
 }
 
@@ -118,16 +133,17 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
         if (plainText(plan)) q.tier = std::move(plan);
     }
     if (q.windows.empty()) {
-        for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items) {
+        for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
             if (!enabled(m)) continue;
             auto label = m["label"].text();
             CharLowerBuffA(label.data(), static_cast<DWORD>(label.size()));
             if (label.starts_with("gemini") && label.find("argon") == label.npos)
                 addFraction(q, "Gemini", m["quotaInfo"], true);
             if (label.starts_with("claude") || label.starts_with("gpt"))
-                addFraction(q, "Claude/GPT", m["quotaInfo"], true);
+                addFraction(q, "Claude", m["quotaInfo"], true);
         }
     }
+    orderQuotaWindows(q);
     if (q.windows.empty()) q.error = "Quota unavailable";
     return q;
 }
@@ -155,18 +171,19 @@ std::string provider::agyEmail() {
 std::optional<AccountQuota> provider::daemonQuota(CancelToken stop) {
     const auto deadline = GetTickCount64() + 14000;
     for (const auto& f : hubs()) {
-        if (stop.stop_requested() || GetTickCount64() >= deadline) break;
-        const auto j = liveHub(f);
+        if (f.path.empty() || stop.stop_requested() || GetTickCount64() >= deadline) break;
+        const auto j = liveHub(f.path);
         if (j.kind != Json::Object) continue;
-        auto headers = L"Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nX-Codeium-Csrf-Token: " +
-                       utf8ToWide(j["csrfToken"].text());
+        auto headers =
+            joinText({L"Content-Type: application/json\r\nConnect-Protocol-Version: 1\r\nX-Codeium-Csrf-Token: ",
+                      utf8ToWide(j["csrfToken"].stringView())});
         for (bool tls : {false, true}) {
             const auto port = integer(j[tls ? "httpsPort" : "httpPort"], 65535);
             if (port < 1 || stop.stop_requested() || GetTickCount64() >= deadline) continue;
             auto rpc = [&](const wchar_t* method) {
                 return loopbackRequest(
                            static_cast<unsigned short>(port), tls,
-                           std::wstring(L"/exa.language_server_pb.LanguageServerService/") + method, headers,
+                           joinText({L"/exa.language_server_pb.LanguageServerService/", method}), headers,
                            R"({"metadata":{"ideName":"antigravity","extensionName":"quota-gadget","locale":"en"}})",
                            stop)
                     .data;
@@ -183,8 +200,10 @@ std::optional<AccountQuota> provider::daemonQuota(CancelToken stop) {
     return {};
 }
 bool provider::hasAntigravityDaemon() {
-    for (const auto& path : hubs())
-        if (liveHub(path).kind == Json::Object) return true;
+    for (const auto& f : hubs()) {
+        if (f.path.empty()) break;
+        if (liveHub(f.path).kind == Json::Object) return true;
+    }
     return false;
 }
 
@@ -202,9 +221,9 @@ std::optional<std::string> sessionRequest(const Json&, const std::wstring& cwd) 
 }
 
 std::optional<std::string> authRequest(const Json& result, const std::wstring&) {
-    const auto& methods = result["authMethods"].items;
+    const auto& methods = result["authMethods"].items();
     if (std::none_of(methods.begin(), methods.end(),
-                     [](const Json& method) { return method["id"].text() == "oauth-personal"; }))
+                     [](const Json& method) { return method["id"].stringView() == "oauth-personal"; }))
         return std::nullopt;
     return R"({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{"methodId":"oauth-personal"}})";
 }
@@ -215,11 +234,14 @@ constexpr RpcHandshake authHandshake{acpHello, authRequest};
 struct TierCache {
     SrwLock gate;
     int64_t next{};
-    std::string email, tier;
+    std::string email;
+    std::string tier;
+    unsigned generation{};
     void invalidate() {
         SrwLockGuard lock(gate);
         next = 0;
         tier.clear();
+        ++generation;
     }
 };
 TierCache tierCache;
@@ -243,16 +265,17 @@ std::string provider::agyCommand(bool tier, CancelToken stop) {
         return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {},
                                 L"-p /usage --output-format json --log-file NUL", stop)
             .value_or("");
-    auto dir = joinPath(temporaryDirectory(), L"QuotaGadget-" + randomPathId());
+    auto dir = joinPath(temporaryDirectory(), joinText({L"QuotaGadget-", randomPathId()}));
     if (!CreateDirectoryW(dir.c_str(), nullptr)) return {};
     struct Cleanup {
         const std::wstring& dir;
         ~Cleanup() { removeTemporaryTree(dir); }
     } cleanup{dir};
-    Environment env{{L"USERPROFILE", dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}};
-    return runHiddenProcess(cli, ProcessMode::Usage, dir, std::move(env),
-                            L"acp --log-file NUL --include-default-customizations=false --disable-telemetry", stop,
-                            GetTickCount64() + 15000, &tierHandshake)
+    return runHiddenProcess(
+               cli, ProcessMode::Usage, dir,
+               {{L"USERPROFILE", dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
+               L"acp --log-file NUL --include-default-customizations=false --disable-telemetry", stop,
+               GetTickCount64() + 15000, &tierHandshake)
         .value_or("");
 }
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, std::string (*cliEmail)(),
@@ -271,28 +294,38 @@ AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, std::stri
     auto q = provider::parseUsage(ProviderKind::Antigravity, Json::parse(usage));
     q.email = email;
     if (!q.error.empty()) return q;
-    auto& [gate, nextTier, cachedEmail, cachedTier] = tierCache;
-    SrwLockGuard lock(gate);
-    if (email != cachedEmail) {
-        cachedEmail = email;
-        cachedTier.clear();
-        nextTier = 0;
-    }
-    if (manual || epoch() >= nextTier) {
-        nextTier = 0;
-        try {
-            auto reply = provider::agyCommand(true, stop);
-            if (!reply.empty()) {
-                auto session = Json::parse(reply);
-                if (session.kind == Json::Object) {
-                    cachedTier = provider::displayTier(session);
-                    nextTier = epoch() + 21600;
-                }
-            }
-        } catch (const std::exception&) {
+    unsigned generation;
+    {
+        SrwLockGuard lock(tierCache.gate);
+        if (email != tierCache.email) {
+            tierCache.email = email;
+            tierCache.tier.clear();
+            tierCache.next = 0;
+            ++tierCache.generation;
         }
+        if (!manual && epoch() < tierCache.next) {
+            q.tier = tierCache.tier;
+            return q;
+        }
+        generation = tierCache.generation;
     }
-    q.tier = cachedTier;
+    std::optional<std::string> tier;
+    try {
+        const auto reply = provider::agyCommand(true, stop);
+        if (!reply.empty()) {
+            const auto session = Json::parse(reply);
+            if (session.kind == Json::Object) tier = provider::displayTier(session);
+        }
+    } catch (const std::exception&) {
+    }
+    {
+        SrwLockGuard lock(tierCache.gate);
+        if (generation == tierCache.generation) {
+            tierCache.next = tier ? epoch() + 21600 : 0;
+            if (tier) tierCache.tier = std::move(*tier);
+        }
+        if (email == tierCache.email) q.tier = tierCache.tier;
+    }
     return q;
 }
 

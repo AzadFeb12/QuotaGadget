@@ -34,6 +34,9 @@ class Surface {
 
 public:
     ~Surface();
+    DWRITE_TEXT_METRICS measureText(const Item& item, float maxWidth = 65536.0f) {
+        return renderer.measureText(item, maxWidth);
+    }
     bool paint(HWND, const Layout&, UINT dpi, bool commit = false);
 };
 

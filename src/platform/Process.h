@@ -3,17 +3,11 @@
 #include "Handles.h"
 #include "core/Types.h"
 #include "core/Json.h"
-#include <map>
 #include <optional>
 
 namespace qg {
 
-struct EnvironmentKeyLess {
-    bool operator()(const std::wstring& a, const std::wstring& b) const {
-        return _wcsicmp(a.c_str(), b.c_str()) < 0;
-    }
-};
-using Environment = std::map<std::wstring, std::wstring, EnvironmentKeyLess>;
+using Environment = std::initializer_list<std::pair<std::wstring_view, std::wstring_view>>;
 enum class ProcessMode { Usage, Login, Version, Update };
 
 struct RpcHandshake {

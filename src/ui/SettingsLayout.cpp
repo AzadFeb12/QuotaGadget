@@ -16,7 +16,7 @@ struct SettingsBuilder : Builder {
         add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
         text({67, r.y, 169, 34}, utf8ToWide(shortAccountLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary,
              true);
-        region(r, Action::ReorderAccount, formatAccountTooltip(row, v.now), i);
+        region(r, Action::ReorderAccount, {}, i);
         Rect remove{240, r.y + 4, 28, 26};
         add(Mark::Close, remove, Ink::Secondary);
         region(remove, Action::Remove, L"Remove account", i);
@@ -24,8 +24,8 @@ struct SettingsBuilder : Builder {
     template <size_t N>
     void segments(float y, const wchar_t* titleText, const wchar_t* const (&labels)[N], const Action (&actions)[N],
                   size_t selected) {
-        text({25, y, 62, 34}, titleText);
-        Rect group{100, y + 4, 161, 26};
+        text({16, y, 62, 34}, titleText);
+        Rect group{101, y + 4, 171, 26};
         box(group, Ink::Tonal, 8);
         const float width = (group.w - 5) / N;
         for (size_t j = 0; j < N; ++j) {
@@ -41,8 +41,8 @@ struct SettingsBuilder : Builder {
         box({x + (on ? 16.0f : 3.0f), y + 3, 12, 12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
     }
     void settings() {
-        text({15, 10, 150, 29}, L"Settings", 20, Ink::Primary, true);
-        Rect done{219, 12, 52, 25};
+        text({16, 10, 150, 29}, L"Settings", 20, Ink::Primary, true);
+        Rect done{220, 12, 52, 25};
         chip(done, L"Done");
         region(done, Action::Done);
         clipped = true;
@@ -56,7 +56,7 @@ struct SettingsBuilder : Builder {
         }
         if (lifted >= 0 && lifted < count) accountRow(lifted, true);
         if (cfg.rows.empty()) {
-            text({18, y, 250, 22}, L"No accounts added", 12, Ink::SecondaryText);
+            text({16, y, 250, 22}, L"No accounts added", 12, Ink::SecondaryText);
             y += 24;
         }
         y += 8;
@@ -81,10 +81,10 @@ struct SettingsBuilder : Builder {
         }
         y += 31;
         if (v.signingIn || !v.status.empty()) {
-            text({18, y, v.signingIn ? 186.0f : 250.0f, 27}, v.status.empty() ? L"Signing in…" : v.status, 11,
+            text({16, y, v.signingIn ? 186.0f : 250.0f, 27}, v.status.empty() ? L"Signing in…" : v.status, 11,
                  Ink::SecondaryText);
             if (v.signingIn) {
-                Rect cancel{213, y, 58, 25};
+                Rect cancel{214, y, 58, 25};
                 chip(cancel, L"Cancel");
                 region(cancel, Action::Cancel);
             }
@@ -95,11 +95,11 @@ struct SettingsBuilder : Builder {
         y += 25;
         for (int j = 0; j < 2; ++j) {
             const float cy = y + static_cast<float>(j * 34);
-            text({25, cy, 170, 34}, j == 0 ? L"Always on top" : L"Start with Windows");
+            text({16, cy, 170, 34}, j == 0 ? L"Always on top" : L"Start with Windows");
             const bool on = j == 0 ? cfg.alwaysOnTop : cfg.startWithWindows;
-            toggle(228, cy + 8, on);
-            region({16, cy, 254, 34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
-            box({25, cy + 33, 235, 1}, Ink::Divider);
+            toggle(240, cy + 8, on);
+            region({16, cy, 256, 34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
+            box({16, cy + 33, 256, 1}, Ink::Divider);
         }
         segments(y + 68, L"Theme", {L"Auto", L"Dark", L"Light"},
                  {Action::ThemeAuto, Action::ThemeDark, Action::ThemeLight},
@@ -109,23 +109,20 @@ struct SettingsBuilder : Builder {
         y += 113;
         section(y, L"CLIs");
         y += 25;
-        text({25, y, 109, 30}, L"Auto-update CLIs");
-        toggle(131, y + 6, cfg.autoUpdateClis);
-        region({16, y, 153, 30}, Action::AutoUpdateClis,
+        text({16, y, 208, 34}, L"Auto-update CLIs");
+        toggle(240, y + 8, cfg.autoUpdateClis);
+        box({16, y + 33, 256, 1}, Ink::Divider);
+        region({16, y, 256, 34}, Action::AutoUpdateClis,
                cfg.autoUpdateClis ? L"Auto-updates on" : L"Auto-updates off");
-        Rect update{177, y + 2, 83, 26};
+        Rect update{189, y + 41, 83, 26};
         const bool canUpdate = v.cliUpdateAvailable && !v.updatingClis;
         chip(update, v.updatingClis ? L"Updating…" : L"Update now", canUpdate ? Ink::Primary : Ink::Secondary);
         if (canUpdate) region(update, Action::UpdateClis);
-        std::wstring status = v.cliUpdateStatus;
-        if (status.empty())
-            status = !v.cliUpdateAvailable ? L"Updates unavailable in isolated mode"
-                     : cfg.autoUpdateClis  ? L"Auto-updates every 12h"
-                                           : L"Auto-updates off";
-        text({25, y + 31, 235, 20}, status, 11, Ink::SecondaryText);
-        region({25, y + 31, 235, 20}, Action::Detail, status);
-        y += 62;
-        Rect hide{17, y, 89, 24}, quit{218, y, 50, 24};
+        const auto status = cliStatusText(cfg, v);
+        text({16, y + 38, 163, 32}, status, 11, Ink::SecondaryText).wrap = true;
+        region({16, y + 38, 163, 32}, Action::CliStatus);
+        y += 76;
+        Rect hide{16, y, 89, 24}, quit{222, y, 50, 24};
         text(hide, L"Hide to tray", 11, Ink::SecondaryText);
         region(hide, Action::Hide);
         text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right);
@@ -134,6 +131,12 @@ struct SettingsBuilder : Builder {
     }
 };
 } // namespace
+std::wstring_view cliStatusText(const AppConfig& config, const View& view) {
+    if (!view.cliUpdateStatus.empty()) return view.cliUpdateStatus;
+    if (!view.cliUpdateAvailable) return L"Updates unavailable in isolated mode";
+    return config.autoUpdateClis ? L"Auto-updates every 12h" : L"Auto-updates off";
+}
+
 Layout makeSettingsLayout(const AppConfig& config, const View& view) {
     SettingsBuilder builder(config, view);
     builder.settings();

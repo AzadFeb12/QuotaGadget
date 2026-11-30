@@ -1,4 +1,5 @@
 #include "Types.h"
+#include "Error.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -11,7 +12,7 @@ namespace qg {
 namespace {
 
 [[noreturn]] void invalidEncoding() {
-    throw std::runtime_error("Invalid Unicode text");
+    fail("Invalid Unicode text");
 }
 
 bool separator(wchar_t ch) {
@@ -24,6 +25,29 @@ bool equalFolded(std::wstring_view left, std::wstring_view right) {
 }
 
 } // namespace
+
+void fail(const char* message) {
+    throw std::runtime_error(message);
+}
+
+void appendNumber(std::wstring& text, uint64_t value, unsigned minDigits) {
+    wchar_t storage[20];
+    auto end = storage + std::size(storage);
+    auto write = end;
+    do {
+        *--write = static_cast<wchar_t>(L'0' + value % 10);
+        value /= 10;
+    } while (value);
+    const auto digits = static_cast<unsigned>(end - write);
+    if (digits < minDigits) text.append(minDigits - digits, L'0');
+    text.append(write, digits);
+}
+
+std::wstring wideNumber(uint64_t value) {
+    std::wstring result;
+    appendNumber(result, value);
+    return result;
+}
 
 std::wstring utf8ToWide(std::string_view text) {
     std::wstring result;
@@ -105,6 +129,15 @@ std::wstring joinPath(std::wstring_view parent, std::wstring_view child) {
     return result;
 }
 
+std::wstring joinText(std::initializer_list<std::wstring_view> parts) {
+    size_t length = 0;
+    for (const auto text : parts) length += text.size();
+    std::wstring result;
+    result.reserve(length);
+    for (const auto text : parts) result += text;
+    return result;
+}
+
 std::wstring parentPath(std::wstring_view path) {
     const auto root = pathRoot(path);
     if (!root.empty() && path.size() <= root.size()) return std::wstring(root);
@@ -113,23 +146,47 @@ std::wstring parentPath(std::wstring_view path) {
     return std::wstring(path.substr(0, std::max(split, root.size())));
 }
 
-std::wstring fileName(std::wstring_view path) {
+std::wstring_view fileName(std::wstring_view path) {
     if (path == pathRoot(path)) return {};
     const auto split = path.find_last_of(L"\\/");
-    return std::wstring(path.substr(split == path.npos ? 0 : split + 1));
+    return path.substr(split == path.npos ? 0 : split + 1);
 }
 
-std::wstring fileExtension(std::wstring_view path) {
+std::wstring_view fileExtension(std::wstring_view path) {
     const auto name = fileName(path);
     const auto dot = name.find_last_of(L'.');
-    return dot == name.npos || dot == 0 || name == L".." ? std::wstring{} : name.substr(dot);
+    return dot == name.npos || dot == 0 || name == L".." ? std::wstring_view{} : name.substr(dot);
 }
+
+AccountSpec::AccountSpec() = default;
+AccountSpec::AccountSpec(ProviderKind provider, std::wstring_view profile)
+    : provider(provider), profileDir(profile) {}
+AccountSpec::AccountSpec(const AccountSpec&) = default;
+AccountSpec::AccountSpec(AccountSpec&&) noexcept = default;
+AccountSpec& AccountSpec::operator=(const AccountSpec&) = default;
+AccountSpec& AccountSpec::operator=(AccountSpec&&) noexcept = default;
+AccountSpec::~AccountSpec() = default;
+
+AccountQuota::AccountQuota() = default;
+AccountQuota::AccountQuota(const AccountQuota&) = default;
+AccountQuota::AccountQuota(AccountQuota&&) noexcept = default;
+AccountQuota& AccountQuota::operator=(const AccountQuota&) = default;
+AccountQuota& AccountQuota::operator=(AccountQuota&&) noexcept = default;
+AccountQuota::~AccountQuota() = default;
+
+QuotaWindow::QuotaWindow(std::string_view name, double usedPercent, int64_t resetEpoch)
+    : name(name), usedPercent(usedPercent), resetEpoch(resetEpoch) {}
+QuotaWindow::QuotaWindow(const QuotaWindow&) = default;
+QuotaWindow::QuotaWindow(QuotaWindow&&) noexcept = default;
+QuotaWindow& QuotaWindow::operator=(const QuotaWindow&) = default;
+QuotaWindow& QuotaWindow::operator=(QuotaWindow&&) noexcept = default;
+QuotaWindow::~QuotaWindow() = default;
 
 bool AccountSpec::operator==(const AccountSpec& other) const {
     return provider == other.provider && equalFolded(profileDir, other.profileDir);
 }
 
-std::string providerName(ProviderKind provider) {
+std::string_view providerName(ProviderKind provider) {
     switch (provider) {
     case ProviderKind::Codex:
         return "Codex";
@@ -138,17 +195,48 @@ std::string providerName(ProviderKind provider) {
     case ProviderKind::Antigravity:
         return "Antigravity";
     }
-    throw std::runtime_error("Invalid provider");
+    fail("Invalid provider");
 }
 
-std::string shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
+QuotaPeriod quotaPeriod(std::string_view name) {
+    const auto separator = name.rfind(' ');
+    if (separator != name.npos) name.remove_prefix(separator + 1);
+    if (name == "5h") return QuotaPeriod::FiveHour;
+    if (name == "Week" || name == "Weekly" || name == "Wk" || name == "7d") return QuotaPeriod::Weekly;
+    return QuotaPeriod::Other;
+}
+
+std::string_view quotaPool(std::string_view name) {
+    if (name == "Gemini" || name.starts_with("Gemini ")) return "Gemini";
+    if (name == "Claude" || name.starts_with("Claude ") || name == "Claude/GPT" || name.starts_with("Claude/GPT "))
+        return "Claude";
+    return {};
+}
+
+unsigned quotaWindowOrder(std::string_view name) {
+    const auto pool = quotaPool(name);
+    const unsigned base = pool == "Claude" ? 3 : (pool.empty() && name.find(' ') != name.npos ? 6 : 0);
+    return base + static_cast<unsigned>(quotaPeriod(name));
+}
+
+void orderQuotaWindows(AccountQuota& quota) {
+    auto& windows = quota.windows;
+    for (size_t i = 1; i < windows.size(); ++i) {
+        const auto order = quotaWindowOrder(windows[i].name);
+        for (auto j = i; j > 0 && order < quotaWindowOrder(windows[j - 1].name); --j)
+            std::swap(windows[j], windows[j - 1]);
+    }
+}
+
+std::string_view shortAccountLabel(const std::vector<AccountRow>& rows, size_t index) {
     const auto& row = rows.at(index);
-    const auto& email = row.quota.email;
+    const std::string_view email = row.quota.email;
     if (email.empty()) return providerName(row.account.provider);
     const auto prefix = email.substr(0, email.find('@'));
+    const auto wide = utf8ToWide(prefix);
     for (const auto& other : rows) {
-        if (&other != &row &&
-            equalFolded(utf8ToWide(prefix), utf8ToWide(other.quota.email.substr(0, other.quota.email.find('@')))))
+        const std::string_view otherEmail = other.quota.email;
+        if (&other != &row && equalFolded(wide, utf8ToWide(otherEmail.substr(0, otherEmail.find('@')))))
             return email;
     }
     return prefix;

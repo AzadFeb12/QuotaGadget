@@ -1,12 +1,108 @@
 # QuotaGadget architecture
 
-`src/app/main.cpp` connects four C++20 layers. Each layer includes headers from its own directory or a lower layer.
+QuotaGadget is a Windows x64 desktop widget written in C++20.
+It reads quota for configured CLI accounts and displays the latest results in
+Normal and Compact views. Settings, cached quota, and isolated profiles live
+under the gadget's application data directory.
 
-- **Core** defines account and quota values, the JSON codec, configuration and cache formats, and CLI update scheduling. Its translation units reject Win32 includes.
-- **Platform** owns Win32 handles, cancellable process execution, file persistence, HTTP transport, and shell integration. It keeps platform calls out of the domain model.
-- **Providers** decode quota responses and handle discovery, sign-in, and CLI updates. Each provider shares one exclusive SRW lock across refresh, sign-in, and updates. Imported credentials are read-only.
-- **UI** builds the widget, settings, and tooltip layouts and draws them on a Direct2D surface. DirectComposition uses a WARP swap chain with a layered-window fallback. Mode changes resize with `SWP_NOREDRAW`, paint synchronously, and commit composition before normal invalidation resumes. Rounded glass is drawn as a single fill, with transparent corners. The tooltip uses the same surface in a frameless, nonactivating popup.
+## Dependency direction
 
-The window thread owns layout, account state, and cache writes. WorkerQueue starts typed fetch, sign-in, discovery, and CLI update jobs with `CreateThread`. Each job has its own cancellation event. The worker posts `WM_APP + 1` to its owner. The window joins the finished thread and uses `std::visit` to apply its variant result. Duplicate refreshes coalesce, with a queued manual refresh when requested during an automatic fetch.
+```mermaid
+flowchart TD
+    App["Win32 entry point"]
+    UI["UI"]
+    Providers["Providers"]
+    Platform["Platform"]
+    Core["Core"]
+    App --> UI
+    UI --> Providers
+    Providers --> Platform
+    Platform --> Core
+```
 
-The release build links the C++ runtime and vcruntime statically with `/MT`. It selects the Windows inbox Universal CRT with `/NODEFAULTLIB:libucrt.lib ucrt.lib`. Link-time optimization and identical COMDAT folding remove unused and duplicate code. The build tests the native code, then packs the linked PE with checksum-pinned UPX. The pack step preserves resources and relocations, verifies the packed file, and enforces the 307,200-byte ceiling before publishing `dist\QuotaGadget.exe`.
+An arrow points from a caller to a dependency. Modules can also use lower layers
+directly. The build links the entry point and resources with the four layers.
+The test executable connects the same layers to fixtures and offscreen rendering.
+
+## Core
+
+- `Types` defines providers, account identities, quota windows, and quota order.
+  It supplies path-string and UTF conversion helpers.
+- `Json` reads and writes the persistence and provider payload formats.
+  Number conversion follows the C locale and preserves binary64 round trips.
+- `Config` maps JSON to settings and cached quotas. It recognizes older
+  preferences, retains unknown fields when rewriting settings, and matches
+  cached rows to configured accounts. Legacy quota labels are normalized for display.
+- `Scheduler` owns SemVer comparison, the periodic and per-provider CLI retry
+  schedules, remaining percentages, and reset countdowns.
+
+Core translation units reject Win32 headers at compile time.
+
+## Platform
+
+- `Handles` owns Win32 handles and their matching cleanup functions. It also
+  defines the cancellation event and scoped SRW lock guards.
+- `FileSystem` resolves and validates isolated paths, supplies the application
+  directory, and replaces settings and cache files through atomic writes.
+- `Process` launches hidden children with an explicit handle list and a kill-on-close
+  job object. It bounds command runtime, reads stdout in chunks, and exchanges
+  JSON-RPC lines for provider handshakes.
+- `ProcessDetection` checks running CLI identities before updates. `Http` owns
+  WinHTTP requests. `System` handles the tray icon, popup menus, theme preference,
+  and Windows startup registration.
+
+## Providers
+
+`ProviderCommon` locates CLI executables and coordinates refresh, login, and
+discovery. Provider modules interpret usage, identity, and tier responses.
+Codex reads OAuth quota and can query the local CLI for an owned profile.
+Claude uses OAuth and can read local Claude Desktop usage history.
+Antigravity checks its local daemon, then uses the CLI and caches the tier.
+The providers treat imported default credentials as read-only.
+`CliUpdater` uses the same provider locks for version reads and updates.
+
+## Workers and window state
+
+The gadget window thread owns the config, displayed rows, layout, timers, and
+cache writes. `WorkerQueue` uses `CreateThread` and a `std::variant` of typed
+fetch, sign-in, discovery, and CLI update payloads and results.
+Each job owns a `CancelSource`. Its token exposes a manual-reset event to child
+process waits and provider-lock acquisition. Shutdown requests cancellation
+before the queue joins remaining jobs.
+
+Workers post `WM_APP + 1` to the owning window. The window joins the completed
+worker, then uses `std::visit` to apply its result. Duplicate fetches coalesce,
+with a follow-up when a manual refresh arrives during an automatic fetch.
+A provider's exclusive `SrwLock` serializes refresh, sign-in, and update
+operations. The Antigravity tier cache releases its own lock during CLI work and
+checks a generation counter before accepting an in-flight result.
+
+## Rendering and interaction
+
+`GadgetLayout` and `SettingsLayout` build DIPs-based hit regions and draw commands.
+`Renderer` draws Direct2D geometry and DirectWrite text. `Surface` presents a
+premultiplied-alpha WARP swap chain through DirectComposition and uses a layered
+window when composition is unavailable.
+
+A mode change resizes with `SWP_NOREDRAW`, paints synchronously, and commits
+composition before regular invalidation resumes. A rounded glass fill and
+transparent corners define the perimeter. `TooltipWindow` uses a frameless
+popup. It measures text with the same DirectWrite formats as the renderer,
+fits it to the monitor, and places the popup clear of the owner where space allows.
+
+## Native release
+
+`build/build-cpp.ps1` compiles with MSVC `/MT`, treats warnings as errors, and
+uses `/NODEFAULTLIB:libucrt.lib ucrt.lib` for the inbox Universal CRT.
+The linker applies `/LTCG`, dead-code removal, and identical COMDAT folding.
+Flat renderer caches and a flat child environment keep lookup code small.
+Namespace-scope initialization avoids function-local static guards, and the
+Windows build uses the inbox CRT for locale-independent JSON number conversion.
+The embedded PNG and icon frames use lossless compression.
+The resulting native PE must be smaller than 307,200 bytes.
+The production image has standard Windows PE sections and imports only inbox DLLs.
+
+The build runs `QuotaGadgetTests.exe` for unit tests. With `-RenderPreviews`, it
+also runs that executable in preview mode to render the six widget and Settings
+images plus the tray icon sheet. Preview fixtures and PNG encoding stay with
+the test executable.

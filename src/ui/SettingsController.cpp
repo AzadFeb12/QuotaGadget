@@ -39,10 +39,13 @@ void GadgetWindow::activate(const Hit& button) {
         return;
     case Action::ToggleCompact:
         config.compact = !config.compact;
-        if (save())
+        if (save()) {
+            if (view.face == Face::Settings) settings.stopReorder();
+            view.face = Face::Gadget;
             view.scroll = 0;
-        else
+        } else {
             config.compact = previousCompact;
+        }
         break;
     case Action::Settings:
         view.face = Face::Settings;

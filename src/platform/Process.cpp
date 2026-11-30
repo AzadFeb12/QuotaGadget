@@ -1,4 +1,6 @@
 #include "Process.h"
+#include "FileSystem.h"
+#include "core/Error.h"
 #include "core/Json.h"
 #include <algorithm>
 #include <stdexcept>
@@ -6,29 +8,44 @@
 namespace qg {
 
 namespace {
-std::vector<wchar_t> childEnvironment(const Environment& overrides) {
+std::wstring childEnvironment(Environment overrides, std::wstring_view batchPath) {
+    if (!overrides.size() && batchPath.empty()) return {};
     wchar_t* all = GetEnvironmentStringsW();
-    if (!all) throw std::runtime_error("Environment unavailable");
+    if (!all) fail("Environment unavailable");
     struct Free {
         wchar_t* p;
         ~Free() { FreeEnvironmentStringsW(p); }
     } free{all};
-    Environment vars;
+    std::vector<Environment::value_type> vars;
+    const auto compare = [](std::wstring_view a, std::wstring_view b) {
+        return CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(), static_cast<int>(b.size()),
+                                    TRUE);
+    };
+    const auto assign = [&](std::wstring_view key, std::wstring_view value, bool remove) {
+        const auto where = std::lower_bound(vars.begin(), vars.end(), key, [&](const auto& pair, const auto& k) {
+            return compare(pair.first, k) == CSTR_LESS_THAN;
+        });
+        const bool found = where != vars.end() && compare(where->first, key) == CSTR_EQUAL;
+        if (remove) {
+            if (found) vars.erase(where);
+        } else if (found) {
+            where->second = value;
+        } else {
+            vars.emplace(where, key, value);
+        }
+    };
     for (auto p = all; *p; p += wcslen(p) + 1) {
-        std::wstring entry(p);
-        auto split = entry.find(L'=', 1);
-        if (split != entry.npos) vars[entry.substr(0, split)] = entry.substr(split + 1);
+        const std::wstring_view entry(p);
+        const auto split = entry.find(L'=', 1);
+        if (split != entry.npos) assign(entry.substr(0, split), entry.substr(split + 1), false);
     }
-    for (const auto& [k, v] : overrides) {
-        if (v.empty())
-            vars.erase(k);
-        else
-            vars[k] = v;
-    }
-    std::vector<wchar_t> block;
+    for (const auto& [key, value] : overrides) assign(key, value, value.empty());
+    if (!batchPath.empty()) assign(L"QuotaGadgetCli", batchPath, false);
+    std::wstring block;
     for (const auto& [k, v] : vars) {
-        auto entry = k + L"=" + v;
-        block.insert(block.end(), entry.begin(), entry.end());
+        block += k;
+        block.push_back(L'=');
+        block += v;
         block.push_back(0);
     }
     if (block.empty()) block.push_back(0);
@@ -36,7 +53,7 @@ std::vector<wchar_t> childEnvironment(const Environment& overrides) {
     return block;
 }
 struct AttributeList {
-    std::vector<unsigned char> bytes;
+    std::string bytes;
     PPROC_THREAD_ATTRIBUTE_LIST list{};
     ~AttributeList() {
         if (list) DeleteProcThreadAttributeList(list);
@@ -94,15 +111,15 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         return std::nullopt;
     const bool updating = mode == ProcessMode::Version || mode == ProcessMode::Update;
     auto exe = cli;
-    auto cmd = L"\"" + exe + L"\" " + arguments;
-    if (_wcsicmp(fileExtension(cli).c_str(), L".cmd") == 0) {
+    auto cmd = joinText({L"\"", exe, L"\" ", arguments});
+    const bool batch = equalPath(fileExtension(cli), L".cmd");
+    if (batch) {
         wchar_t sys[MAX_PATH]{};
         if (!GetSystemDirectoryW(sys, MAX_PATH)) return std::nullopt;
         exe = joinPath(sys, L"cmd.exe");
-        env[L"QuotaGadgetCli"] = cli;
-        cmd = L"\"" + exe + L"\" /d /v:off /s /c \"\"%QuotaGadgetCli%\" " + arguments + L"\"";
+        cmd = joinText({L"\"", exe, L"\" /d /v:off /s /c \"\"%QuotaGadgetCli%\" ", arguments, L"\""});
     }
-    auto block = childEnvironment(env);
+    auto block = childEnvironment(env, batch ? std::wstring_view(cli) : std::wstring_view{});
     SECURITY_ATTRIBUTES attrs{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
     KernelHandle in, writer, reader, out,
         errors(CreateFileW(L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &attrs, OPEN_EXISTING, 0,
@@ -131,8 +148,9 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     PROCESS_INFORMATION pi{};
     const DWORD flags =
         CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT;
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags, block.data(),
-                        cwd.empty() ? nullptr : cwd.c_str(), &si.StartupInfo, &pi))
+    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, flags,
+                        block.empty() ? nullptr : block.data(), cwd.empty() ? nullptr : cwd.c_str(),
+                        &si.StartupInfo, &pi))
         return std::nullopt;
     KernelHandle process(pi.hProcess), thread(pi.hThread);
     if (!AssignProcessToJobObject(job.value, process.value)) {

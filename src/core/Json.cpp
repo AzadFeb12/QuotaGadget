@@ -1,6 +1,13 @@
 #include "Json.h"
-#include "Decimal.h"
+#include "core/Error.h"
+#ifdef _WIN32
+#include <cerrno>
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#else
 #include <charconv>
+#endif
 #include <cmath>
 #include <stdexcept>
 
@@ -11,162 +18,23 @@
 namespace qg {
 
 namespace {
-[[noreturn]] void invalid() {
-    throw std::runtime_error("Invalid JSON");
-}
-
-class Reader {
-    std::string_view input;
-    size_t pos = 0;
-    char peek() const { return pos < input.size() ? input[pos] : '\0'; }
-    bool take(char c) {
-        if (peek() != c) return false;
-        ++pos;
-        return true;
-    }
-    void space() {
-        while (pos < input.size() && std::string_view(" \t\r\n").find(peek()) != std::string_view::npos) ++pos;
-    }
-    unsigned hex() {
-        unsigned code = 0;
-        for (int i = 0; i < 4; ++i) {
-            char c = peek();
-            if (c >= '0' && c <= '9')
-                code = code * 16 + c - '0';
-            else if (c >= 'a' && c <= 'f')
-                code = code * 16 + c - 'a' + 10;
-            else if (c >= 'A' && c <= 'F')
-                code = code * 16 + c - 'A' + 10;
-            else
-                invalid();
-            ++pos;
-        }
-        return code;
-    }
-    static void encode(std::string& out, unsigned u) {
-        if (u < 128)
-            out += static_cast<char>(u);
-        else {
-            unsigned tails = u < 0x800 ? 1 : u < 0x10000 ? 2 : 3;
-            unsigned lead = tails == 1 ? 0xc0 : tails == 2 ? 0xe0 : 0xf0;
-            out += static_cast<char>(lead | (u >> (6 * tails)));
-            while (tails) out += static_cast<char>(0x80 | ((u >> (6 * --tails)) & 63));
-        }
-    }
-    std::string string() {
-        if (!take('"')) invalid();
-        std::string out;
-        while (!take('"')) {
-            unsigned c = static_cast<unsigned char>(peek());
-            if (c < 32) invalid();
-            ++pos;
-            if (c >= 128) {
-                unsigned tails = c < 0xe0 ? 1 : c < 0xf0 ? 2 : 3;
-                if (c < 0xc2 || c > 0xf4) invalid();
-                unsigned u = c & (0x7f >> (tails + 1));
-                for (unsigned i = 0; i < tails; ++i) {
-                    unsigned b = static_cast<unsigned char>(peek());
-                    if ((b & 0xc0) != 0x80) invalid();
-                    ++pos;
-                    u = (u << 6) | (b & 63);
-                }
-                if ((tails == 2 && u < 0x800) || (tails == 3 && u < 0x10000) || (u >= 0xd800 && u <= 0xdfff) ||
-                    u > 0x10ffff)
-                    invalid();
-                encode(out, u);
-            } else if (c != '\\')
-                out += static_cast<char>(c);
-            else {
-                char e = peek();
-                if (!e) invalid();
-                ++pos;
-                if (e == 'u') {
-                    unsigned u = hex();
-                    if (u >= 0xd800 && u <= 0xdbff) {
-                        if (!take('\\') || !take('u')) invalid();
-                        unsigned low = hex();
-                        if (low < 0xdc00 || low > 0xdfff) invalid();
-                        u = 0x10000 + ((u - 0xd800) << 10) + low - 0xdc00;
-                    } else if (u >= 0xdc00 && u <= 0xdfff)
-                        invalid();
-                    encode(out, u);
-                } else {
-                    constexpr std::string_view escapes = "\"\\/bfnrt";
-                    auto index = escapes.find(e);
-                    if (index == escapes.npos) invalid();
-                    out += "\"\\/\b\f\n\r\t"[index];
-                }
-            }
-        }
-        return out;
-    }
-    bool digit() const { return peek() >= '0' && peek() <= '9'; }
-    void digits() {
-        if (!digit()) invalid();
-        while (digit()) ++pos;
-    }
-    Json node(unsigned depth) {
-        space();
-        if (depth > 128) invalid();
-        if (take('{')) {
-            Json result = Json::object();
-            space();
-            if (!take('}')) {
-                do {
-                    space();
-                    auto name = string();
-                    space();
-                    if (!take(':')) invalid();
-                    result.fields.emplace_back(std::move(name), node(depth + 1));
-                    space();
-                } while (take(','));
-                if (!take('}')) invalid();
-            }
-            return result;
-        }
-        if (take('[')) {
-            Json result = Json::array();
-            space();
-            if (!take(']')) {
-                do {
-                    result.items.push_back(node(depth + 1));
-                    space();
-                } while (take(','));
-                if (!take(']')) invalid();
-            }
-            return result;
-        }
-        if (peek() == '"') return Json::str(string());
-        for (auto word : {std::string_view("null"), std::string_view("false"), std::string_view("true")}) {
-            if (input.substr(pos, word.size()) == word) {
-                pos += word.size();
-                return word == "null" ? Json{} : Json::boolean(word == "true");
-            }
-        }
-        size_t start = pos;
-        take('-');
-        if (!take('0')) digits();
-        if (take('.')) digits();
-        if (take('e') || take('E')) {
-            if (!take('-')) take('+');
-            digits();
-        }
-        Json n;
-        n.kind = Json::Number;
-        n.value = input.substr(start, pos - start);
-        return n;
-    }
-
-public:
-    explicit Reader(std::string_view s) : input(s) {}
-    Json read() {
-        Json result = node(0);
-        space();
-        if (pos != input.size()) invalid();
-        return result;
+constinit const Json missing(Json::Null);
+#ifdef _WIN32
+struct NumericLocale {
+    _locale_t value = _create_locale(LC_NUMERIC, "C");
+    ~NumericLocale() {
+        if (value) _free_locale(value);
     }
 };
+const NumericLocale numericLocale;
+#endif
+[[noreturn]] void invalid() {
+    fail("Invalid JSON");
+}
 
+} // namespace
+
+namespace {
 void quote(std::string& out, std::string_view value) {
     constexpr char hex[] = "0123456789abcdef";
     out += '"';
@@ -182,42 +50,52 @@ void quote(std::string& out, std::string_view value) {
     }
     out += '"';
 }
-void append(std::string& out, const Json& j) {
-    switch (j.kind) {
+} // namespace
+
+void Json::append(std::string& out) const {
+    switch (kind) {
     case Json::Null:
         out += "null";
         break;
     case Json::Boolean:
     case Json::Number:
-        out += j.value;
+        out += value;
         break;
     case Json::String:
-        quote(out, j.value);
+        quote(out, value);
         break;
     case Json::Object:
         out += '{';
-        for (auto& field : j.fields) {
-            if (&field != &j.fields.front()) out += ',';
-            quote(out, field.first);
+        for (const auto& field : children) {
+            if (&field != &children.front()) out += ',';
+            quote(out, field.name);
             out += ':';
-            append(out, field.second);
+            field.append(out);
         }
         out += '}';
         break;
     case Json::Array:
         out += '[';
-        for (auto& item : j.items) {
-            if (&item != &j.items.front()) out += ',';
-            append(out, item);
+        for (const auto& item : children) {
+            if (&item != &children.front()) out += ',';
+            item.append(out);
         }
         out += ']';
         break;
     }
 }
-} // namespace
-Json Json::parse(std::string_view s) {
-    return Reader(s).read();
+Json::Json() = default;
+Json::Json(const Json& other) : kind(other.kind), value(other.value), name(other.name) {
+    children.reserve(other.children.size());
+    for (const auto& child : other.children) children.push_back(child);
 }
+Json::Json(Json&&) noexcept = default;
+Json& Json::operator=(const Json& other) {
+    return *this = Json(other);
+}
+Json& Json::operator=(Json&&) noexcept = default;
+Json::~Json() = default;
+
 Json Json::str(std::string s) {
     Json j;
     j.kind = String;
@@ -228,7 +106,17 @@ Json Json::num(double n) {
     if (!std::isfinite(n)) invalid();
     Json j;
     j.kind = Number;
-    j.value = decimalFromBinary64(n);
+    char digits[64];
+#ifdef _WIN32
+    if (!numericLocale.value) invalid();
+    const auto count = _snprintf_s_l(digits, sizeof(digits), _TRUNCATE, "%.17g", numericLocale.value, n);
+    if (count < 0) invalid();
+    j.value.assign(digits, static_cast<size_t>(count));
+#else
+    const auto converted = std::to_chars(digits, digits + sizeof(digits), n);
+    if (converted.ec != std::errc{}) invalid();
+    j.value.assign(digits, converted.ptr);
+#endif
     return j;
 }
 Json Json::boolean(bool b) {
@@ -247,25 +135,70 @@ Json Json::object() {
     j.kind = Object;
     return j;
 }
+const Json* Json::find(std::string_view key) const {
+    if (kind != Object) return nullptr;
+    for (auto i = children.rbegin(); i != children.rend(); ++i)
+        if (i->name == key) return &*i;
+    return nullptr;
+}
 const Json& Json::operator[](std::string_view key) const {
-    for (auto i = fields.rbegin(); i != fields.rend(); ++i)
-        if (i->first == key) return i->second;
-    static const Json missing;
+    if (const auto* member = find(key)) return *member;
     return missing;
 }
-Json& Json::set(std::string key, Json j) {
-    if (kind != Object) invalid();
-    for (auto i = fields.rbegin(); i != fields.rend(); ++i)
-        if (i->first == key) return i->second = std::move(j);
-    return fields.emplace_back(std::move(key), std::move(j)).second;
+bool Json::contains(std::string_view key) const {
+    return find(key) != nullptr;
 }
-std::string Json::text(std::string fallback) const {
-    return kind == String ? value : fallback;
+Json& Json::set(std::string_view key, Json j) {
+    if (kind != Object) invalid();
+    if (auto* field = const_cast<Json*>(find(key))) {
+        j.name = std::move(field->name);
+        return *field = std::move(j);
+    }
+    j.name = key;
+    return children.emplace_back(std::move(j));
+}
+
+void Json::setString(std::string_view key, std::string_view text) {
+    Json item(String);
+    item.value = text;
+    set(key, std::move(item));
+}
+void Json::setNumber(std::string_view key, double number) {
+    set(key, num(number));
+}
+void Json::setFlag(std::string_view key, bool flag) {
+    set(key, boolean(flag));
+}
+
+void Json::push(Json item) {
+    if (kind != Array) invalid();
+    children.push_back(std::move(item));
+}
+std::span<Json> Json::items() {
+    return kind == Array ? std::span<Json>(children) : std::span<Json>{};
+}
+std::span<const Json> Json::items() const {
+    return kind == Array ? std::span<const Json>(children) : std::span<const Json>{};
+}
+std::string Json::text(std::string_view fallback) const {
+    return kind == String ? value : std::string(fallback);
+}
+std::string_view Json::stringView() const {
+    return kind == String ? std::string_view(value) : std::string_view{};
 }
 double Json::number(double fallback) const {
-    double n;
-    if (kind != Number || std::from_chars(value.data(), value.data() + value.size(), n).ec != std::errc{})
+    if (kind != Number) return fallback;
+#ifdef _WIN32
+    if (!numericLocale.value) return fallback;
+    char* end = nullptr;
+    errno = 0;
+    const double n = _strtod_l(value.c_str(), &end, numericLocale.value);
+    if (value.empty() || end != value.c_str() + value.size() || !std::isfinite(n) || (n == 0 && errno == ERANGE))
         return fallback;
+#else
+    double n;
+    if (std::from_chars(value.data(), value.data() + value.size(), n).ec != std::errc{}) return fallback;
+#endif
     return n;
 }
 bool Json::flag(bool fallback) const {
@@ -273,7 +206,7 @@ bool Json::flag(bool fallback) const {
 }
 std::string Json::dump() const {
     std::string s;
-    append(s, *this);
+    append(s);
     return s;
 }
 

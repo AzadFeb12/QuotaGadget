@@ -86,7 +86,7 @@ void providerParserTests() {
         {"label":"GPT","quotaInfo":{"remainingFraction":0.2}},
         {"label":"Claude Disabled","disabled":true,"quotaInfo":{"remainingFraction":0}}]}}})"));
     check(legacy.windows.size() == 2 && legacy.windows[0].name == "Gemini" &&
-              legacy.windows[0].usedPercent == 25 && legacy.windows[1].name == "Claude/GPT" &&
+              legacy.windows[0].usedPercent == 25 && legacy.windows[1].name == "Claude" &&
               legacy.windows[1].usedPercent == 80,
           "legacy daemon model pools");
     const auto paid = provider::parseDaemon({}, Json::parse(R"({"userStatus":{

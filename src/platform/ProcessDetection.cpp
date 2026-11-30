@@ -24,7 +24,7 @@ bool codexNode(DWORD pid) {
         reinterpret_cast<Query>(module ? GetProcAddress(module, "NtQueryInformationProcess") : nullptr);
     if (!query) return true;
     constexpr auto info = static_cast<PROCESSINFOCLASS>(60); // ProcessCommandLineInformation
-    std::vector<unsigned char> buffer(2048);
+    std::string buffer(2048, '\0');
     ULONG required{};
     auto status = query(process.value, info, buffer.data(), static_cast<ULONG>(buffer.size()), &required);
     if (status != 0 && required > buffer.size() && required <= 65536 + sizeof(UNICODE_STRING)) {

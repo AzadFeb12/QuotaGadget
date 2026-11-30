@@ -82,8 +82,8 @@ void makeJunction(const fs::path& link, const fs::path& target) {
 void jsonRoundTrip() {
     auto doc = Json::parse(R"({"values":[null,true,false,-7.50e+21,"\u0000\n\uD83D\uDCAB"],"a":[]})");
     auto encoded = doc.dump();
-    check(doc["values"].items[4].value == std::string("\0\n\xf0\x9f\x92\xab", 6), "JSON escape decoding");
-    check(doc["values"].items[3].value == "-7.50e+21", "unknown number precision");
+    check(doc["values"].items()[4].value == std::string("\0\n\xf0\x9f\x92\xab", 6), "JSON escape decoding");
+    check(doc["values"].items()[3].value == "-7.50e+21", "unknown number precision");
     check(Json::parse(encoded).dump() == encoded, "DOM round trip");
 }
 void invalidJson() {
@@ -101,8 +101,8 @@ void configRoundTrip() {
     a.set("profileDir", Json::str(wideToUtf8(f.profile.native())));
     a.set("futureId", Json::str("keep"));
     Json accounts = Json::array();
-    accounts.items.push_back(a);
-    accounts.items.push_back(Json::parse(R"({"provider":"antigravity","profileDir":""})"));
+    accounts.push(a);
+    accounts.push(Json::parse(R"({"provider":"antigravity","profileDir":""})"));
     legacy.set("accounts", std::move(accounts));
     writeFileAtomic(f.config, legacy.dump());
     AppConfig c = loadConfigFile(f.config);
@@ -115,7 +115,7 @@ void configRoundTrip() {
     check(saved["future"].dump() == legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
               saved["lastCliUpdateUtc"].value == legacy["lastCliUpdateUtc"].value,
           "preserve unknown settings");
-    check(saved["accounts"].items[1]["futureId"].text() == "keep" &&
+    check(saved["accounts"].items()[1]["futureId"].text() == "keep" &&
               loadConfigFile(f.config).rows[0].account.provider == ProviderKind::Antigravity,
           "nested data follows reordered account");
     check(loadConfigFile(f.config).compact && loadConfigFile(f.config).theme == "light", "saved view preferences");
@@ -152,10 +152,7 @@ void compactCompatibility() {
         const auto saved = Json::parse(readFileBytes(f.config));
         check(saved["collapsed"].kind == Json::Boolean && saved["collapsed"].flag() == example.compact,
               "save the compact preference as a collapsed boolean");
-        const auto hasLegacyKey = [](const Json& json) {
-            return std::any_of(json.fields.begin(), json.fields.end(),
-                               [](const auto& field) { return field.first == "skin"; });
-        };
+        const auto hasLegacyKey = [](const Json& json) { return json.contains("skin"); };
         check(hasLegacyKey(saved) == hasLegacyKey(fixture) && saved["skin"].dump() == fixture["skin"].dump() &&
                   saved["future"].dump() == fixture["future"].dump() &&
                   saved["accounts"].dump() == fixture["accounts"].dump(),
@@ -185,7 +182,7 @@ void invalidProfile() {
         a.set("provider", Json::str("codex"));
         a.set("profileDir", Json::str(wideToUtf8(f.profile.native())));
         Json accounts = Json::array();
-        accounts.items.push_back(std::move(a));
+        accounts.push(std::move(a));
         Json config = Json::object();
         config.set("accounts", std::move(accounts));
         writeFileAtomic(f.config, config.dump());
@@ -215,25 +212,25 @@ void cacheCompatibility() {
           "fifteen minute freshness");
     saveCacheFile(path, c);
     auto written = Json::parse(readFileBytes(path));
-    check(written.items.at(0)["Account"]["Provider"].number(-1) == 2 &&
-              written.items[0]["Account"]["ProfileDir"].kind == Json::String,
+    check(written.items()[0]["Account"]["Provider"].number(-1) == 2 &&
+              written.items()[0]["Account"]["ProfileDir"].kind == Json::String,
           "legacy cache write shape");
-    const auto& entry = written.items[0];
+    const auto& entry = written.items()[0];
     check(entry["Tier"].text() == "Ultra" && entry["Email"].text() == "demo@example.com" &&
               entry["FetchedAt"].text() == "2030-01-01T00:00:00Z" &&
-              entry["Windows"].items.at(0)["UsedPercent"].number() == 40.5 &&
-              entry["Windows"].items.at(0)["ResetsAt"].text() == "2030-01-02T00:00:00Z" &&
+              entry["Windows"].items()[0]["UsedPercent"].number() == 40.5 &&
+              entry["Windows"].items()[0]["ResetsAt"].text() == "2030-01-02T00:00:00Z" &&
               entry["Resets"]["Count"].number() == 1 &&
-              entry["Resets"]["Expiries"].items.at(0).text() == "2030-01-21T00:00:00Z",
+              entry["Resets"]["Expiries"].items()[0].text() == "2030-01-21T00:00:00Z",
           "legacy cache value round trip");
-    written.items[0].set("Account", Json::parse(R"({"provider":"antigravity","profileDir":""})"));
+    written.items()[0].set("Account", Json::parse(R"({"provider":"antigravity","profileDir":""})"));
     writeFileAtomic(path, written.dump());
     c.rows[0].quota = {};
     loadCacheFile(path, c);
     check(c.rows[0].quota.email == "demo@example.com", "read camel-case cache account");
     c.rows.clear();
     saveCacheFile(path, c);
-    check(Json::parse(readFileBytes(path)).items.empty(), "evict deleted accounts");
+    check(Json::parse(readFileBytes(path)).items().empty(), "evict deleted accounts");
 }
 void atomicWrite() {
     Fixture f;
@@ -333,7 +330,3 @@ int runAll() {
 }
 
 } // namespace qg::test
-
-int main() {
-    return qg::test::runAll();
-}

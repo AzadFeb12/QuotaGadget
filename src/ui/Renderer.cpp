@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <map>
 #include <numbers>
 #include <tuple>
 
@@ -59,13 +58,37 @@ struct Renderer::State {
     ComPtr<IWICImagingFactory> wic;
     ComPtr<IDWriteFactory> write;
     ComPtr<IDWriteTypography> numbers;
-    using FontKey = std::tuple<float, bool, Align, bool>;
+    struct FontKey {
+        float size{};
+        bool bold{};
+        Align align{};
+        bool mono{};
+        bool operator==(const FontKey&) const = default;
+    };
+    struct CachedResource {
+        FontKey font;
+        float width{};
+        float height{};
+        bool wrap{};
+        int iconId{};
+        int iconSize{};
+        std::wstring text;
+        ComPtr<IUnknown> resource;
+    };
     const wchar_t* monoFamily = nullptr;
-    std::map<FontKey, ComPtr<IDWriteTextFormat>> fonts;
-    using TextKey = std::tuple<std::wstring, FontKey, float, float>;
-    std::map<TextKey, ComPtr<IDWriteTextLayout>> texts;
-    std::map<std::pair<int, int>, ComPtr<ID2D1Bitmap>> icons;
+    std::vector<CachedResource> fonts;
+    std::vector<CachedResource> texts;
+    std::vector<CachedResource> icons;
 
+    void initializeText() {
+        if (!write)
+            check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+                                      reinterpret_cast<IUnknown**>(write.GetAddressOf())));
+        if (!numbers) {
+            check(write->CreateTypography(&numbers));
+            check(numbers->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
+        }
+    }
     void attach(ID2D1RenderTarget* rt) {
         if (target.Get() == rt && brush && stroke && write && numbers) return;
         icons.clear();
@@ -79,56 +102,74 @@ struct Renderer::State {
         style.startCap = style.endCap = D2D1_CAP_STYLE_ROUND;
         style.lineJoin = D2D1_LINE_JOIN_ROUND;
         check(factory->CreateStrokeStyle(style, nullptr, 0, &stroke));
-        if (!write)
-            check(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
-                                      reinterpret_cast<IUnknown**>(write.GetAddressOf())));
-        if (!numbers) {
-            check(write->CreateTypography(&numbers));
-            check(numbers->AddFontFeature({DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, 1}));
-        }
+        initializeText();
         if (!wic) wic = imaging();
+    }
+    IDWriteTextFormat* textFormat(const Item& e, const FontKey& key) {
+        const auto stored =
+            std::find_if(fonts.begin(), fonts.end(), [&](const auto& entry) { return entry.font == key; });
+        if (stored != fonts.end()) return static_cast<IDWriteTextFormat*>(stored->resource.Get());
+        ComPtr<IDWriteTextFormat> font;
+        if (e.mono && !monoFamily) {
+            ComPtr<IDWriteFontCollection> families;
+            check(write->GetSystemFontCollection(&families));
+            monoFamily = L"Segoe UI Variable Text";
+            for (auto name : {L"Cascadia Mono", L"Consolas"}) {
+                UINT32 index{};
+                BOOL exists{};
+                check(families->FindFamilyName(name, &index, &exists));
+                if (exists) {
+                    monoFamily = name;
+                    break;
+                }
+            }
+        }
+        check(write->CreateTextFormat(e.mono ? monoFamily : L"Segoe UI Variable Text", nullptr,
+                                      e.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                                      DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, e.size, L"en-US",
+                                      &font));
+        check(font->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
+        check(font->SetTextAlignment(e.align == Align::Left    ? DWRITE_TEXT_ALIGNMENT_LEADING
+                                     : e.align == Align::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
+                                                               : DWRITE_TEXT_ALIGNMENT_CENTER));
+        check(font->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
+        ComPtr<IDWriteInlineObject> ellipsis;
+        check(write->CreateEllipsisTrimmingSign(font.Get(), &ellipsis));
+        const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        check(font->SetTrimming(&trim, ellipsis.Get()));
+        auto& storedFont = fonts.emplace_back();
+        storedFont.font = key;
+        auto* result = font.Get();
+        storedFont.resource = std::move(font);
+        return result;
+    }
+    ComPtr<IDWriteTextLayout> createTextLayout(const Item& e, const FontKey& key, float width, float height) {
+        const auto length = static_cast<UINT32>(e.text.size());
+        ComPtr<IDWriteTextLayout> layout;
+        check(write->CreateTextLayout(e.text.data(), length, textFormat(e, key), width, height, &layout));
+        if (e.wrap) {
+            check(layout->SetWordWrapping(DWRITE_WORD_WRAPPING_CHARACTER));
+            const DWRITE_TRIMMING trim{};
+            check(layout->SetTrimming(&trim, nullptr));
+        }
+        check(layout->SetTypography(numbers.Get(), {0, length}));
+        return layout;
     }
     void label(const Item& e) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
         const FontKey key{e.size, e.bold, e.align, e.mono};
-        auto& font = fonts[key];
-        if (!font) {
-            if (e.mono && !monoFamily) {
-                ComPtr<IDWriteFontCollection> families;
-                check(write->GetSystemFontCollection(&families));
-                monoFamily = L"Segoe UI Variable Text";
-                for (auto name : {L"Cascadia Mono", L"Consolas"}) {
-                    UINT32 index{};
-                    BOOL exists{};
-                    check(families->FindFamilyName(name, &index, &exists));
-                    if (exists) {
-                        monoFamily = name;
-                        break;
-                    }
-                }
-            }
-            check(write->CreateTextFormat(e.mono ? monoFamily : L"Segoe UI Variable Text", nullptr,
-                                          e.bold ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
-                                          DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, e.size, L"en-US",
-                                          &font));
-            check(font->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER));
-            check(font->SetTextAlignment(e.align == Align::Left    ? DWRITE_TEXT_ALIGNMENT_LEADING
-                                         : e.align == Align::Right ? DWRITE_TEXT_ALIGNMENT_TRAILING
-                                                                   : DWRITE_TEXT_ALIGNMENT_CENTER));
-            check(font->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP));
-            ComPtr<IDWriteInlineObject> ellipsis;
-            check(write->CreateEllipsisTrimmingSign(font.Get(), &ellipsis));
-            const DWRITE_TRIMMING trim{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            check(font->SetTrimming(&trim, ellipsis.Get()));
-        }
-        if (texts.size() > 384) texts.clear();
-        auto& layout = texts[{e.text, key, e.rect.w, e.rect.h}];
+        const auto stored = std::find_if(texts.begin(), texts.end(), [&](const CachedResource& entry) {
+            return entry.font == key && entry.width == e.rect.w && entry.height == e.rect.h &&
+                   entry.wrap == e.wrap && entry.text == e.text;
+        });
+        auto* layout = stored != texts.end() ? static_cast<IDWriteTextLayout*>(stored->resource.Get()) : nullptr;
         if (!layout) {
-            const UINT32 length = static_cast<UINT32>(e.text.size());
-            check(write->CreateTextLayout(e.text.data(), length, font.Get(), e.rect.w, e.rect.h, &layout));
-            check(layout->SetTypography(numbers.Get(), {0, length}));
+            if (texts.size() >= 384) texts.clear();
+            auto created = createTextLayout(e, key, e.rect.w, e.rect.h);
+            layout = created.Get();
+            texts.push_back({key, e.rect.w, e.rect.h, e.wrap, 0, 0, e.text, std::move(created)});
         }
-        target->DrawTextLayout({e.rect.x, e.rect.y}, layout.Get(), brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextLayout({e.rect.x, e.rect.y}, layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void icon(const Item& e, bool light) {
         int id = e.mark == Mark::Codex         ? 201
@@ -139,8 +180,12 @@ struct Renderer::State {
         float dpiX = 96, dpiY = 96;
         target->GetDpi(&dpiX, &dpiY);
         const int size = std::max(1, static_cast<int>(std::lround(e.rect.w * dpiX / 96)));
-        auto& iconBitmap = icons[{id, size}];
+        const auto stored = std::find_if(icons.begin(), icons.end(), [&](const auto& entry) {
+            return entry.iconId == id && entry.iconSize == size;
+        });
+        auto* iconBitmap = stored != icons.end() ? static_cast<ID2D1Bitmap*>(stored->resource.Get()) : nullptr;
         if (!iconBitmap) {
+            ComPtr<ID2D1Bitmap> created;
             auto source = id >= 201 ? png(wic.Get(), id) : tray(wic.Get(), id, size);
             ComPtr<IWICBitmapScaler> scaler;
             check(wic->CreateBitmapScaler(&scaler));
@@ -154,18 +199,22 @@ struct Renderer::State {
                 pixels.Get(),
                 D2D1::BitmapProperties(
                     D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96),
-                &iconBitmap));
+                &created));
+            iconBitmap = created.Get();
+            auto& storedIcon = icons.emplace_back();
+            storedIcon.iconId = id;
+            storedIcon.iconSize = size;
+            storedIcon.resource = std::move(created);
         }
         const auto r = bounds(e.rect);
         if (e.mark == Mark::Codex) {
             brush->SetColor(paletteColor(Ink::Primary, light));
             auto aa = target->GetAntialiasMode();
             target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-            target->FillOpacityMask(iconBitmap.Get(), brush.Get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &r,
-                                    nullptr);
+            target->FillOpacityMask(iconBitmap, brush.Get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &r, nullptr);
             target->SetAntialiasMode(aa);
         } else
-            target->DrawBitmap(iconBitmap.Get(), r, e.opacity);
+            target->DrawBitmap(iconBitmap, r, e.opacity);
     }
     void rowShadow(const Item& e, bool light) {
         // A few translucent fills keep the shadow on both Direct2D presentation paths.
@@ -240,6 +289,15 @@ Renderer::Renderer() = default;
 Renderer::~Renderer() = default;
 void Renderer::detach() {
     state.reset();
+}
+DWRITE_TEXT_METRICS Renderer::measureText(const Item& item, float width) {
+    if (!state) state = std::make_unique<State>();
+    state->initializeText();
+    const State::FontKey key{item.size, item.bold, item.align, item.mono};
+    auto layout = state->createTextLayout(item, key, width, 65536.0f);
+    DWRITE_TEXT_METRICS metrics{};
+    check(layout->GetMetrics(&metrics));
+    return metrics;
 }
 HRESULT Renderer::draw(ID2D1RenderTarget* rt, const Layout& layout) {
     if (!rt) return E_POINTER;

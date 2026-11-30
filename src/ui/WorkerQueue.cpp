@@ -1,4 +1,5 @@
 #include "WorkerQueue.h"
+#include "core/Error.h"
 #include "providers/CliUpdater.h"
 #include "providers/ProviderCommon.h"
 #include <algorithm>
@@ -55,7 +56,7 @@ struct WorkerQueue::Job {
     CancelSource cancellation;
     KernelHandle thread;
 
-    Job(HWND target, WorkerResult work) : window(target), payload(std::move(work)) {}
+    Job(HWND target, WorkerResult&& work) : window(target), payload(std::move(work)) {}
 };
 
 WorkerQueue::WorkerQueue() = default;
@@ -70,9 +71,8 @@ void WorkerQueue::start(HWND window, WorkerResult task) {
     auto& job = *jobs.back();
     job.thread.value = CreateThread(nullptr, 0, execute, &job, 0, nullptr);
     if (!job.thread) {
-        const auto error = static_cast<int>(GetLastError());
         jobs.pop_back();
-        throw std::system_error(error, std::system_category());
+        fail("Could not start the worker thread");
     }
 }
 
@@ -118,12 +118,12 @@ std::optional<WorkerResult> WorkerQueue::finish(LPARAM message) {
         return candidate.get() == reinterpret_cast<Job*>(message);
     });
     if (job == jobs.end()) return std::nullopt;
-    WaitForSingleObject((*job)->thread.value, INFINITE);
-    if (auto* add = std::get_if<AddAccountResult>(&(*job)->payload))
-        add->cancelled = (*job)->cancellation.token().stop_requested();
-    auto result = std::move((*job)->payload);
+    auto completed = std::move(*job);
     jobs.erase(job);
-    return result;
+    WaitForSingleObject(completed->thread.value, INFINITE);
+    if (auto* add = std::get_if<AddAccountResult>(&completed->payload))
+        add->cancelled = completed->cancellation.token().stop_requested();
+    return std::optional<WorkerResult>(std::in_place, std::move(completed->payload));
 }
 
 } // namespace qg

@@ -25,22 +25,22 @@ bool plainText(std::string_view s) {
     return s.size() <= 320 && std::none_of(s.begin(), s.end(), [](unsigned char c) { return c < 32 || c == 127; });
 }
 std::string address(const Json& j) {
-    auto s = j.text();
+    auto s = j.stringView();
     auto at = s.find('@');
     if (!plainText(s) || at == 0 || at == s.npos || at + 1 == s.size() || s.find('@', at + 1) != s.npos ||
         s.find_first_of(" <>") != s.npos)
         return {};
-    return s;
+    return std::string(s);
 }
 int64_t integer(const Json& j, int64_t max) {
     const double n = j.number(-1);
     return n >= 0 && n <= static_cast<double>(max) && std::floor(n) == n ? static_cast<int64_t>(n) : -1;
 }
-void addPercent(AccountQuota& q, std::string name, const Json& usage, int64_t reset) {
+void addPercent(AccountQuota& q, std::string_view name, const Json& usage, int64_t reset) {
     auto n = usage.number(-1);
-    if (n >= 0 && n <= 100) q.windows.push_back({std::move(name), n, reset});
+    if (n >= 0 && n <= 100) q.windows.emplace_back(name, n, reset);
 }
-std::string normalizePlan(const std::string& plan) {
+std::string_view normalizePlan(std::string_view plan) {
     for (const auto& [id, name] : {std::pair{"pro", "Pro"},
                                    {"prolite", "Pro Lite"},
                                    {"plus", "Plus"},
@@ -64,21 +64,24 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 } // namespace provider
 
 namespace {
+constinit SrwLock gates[3];
 std::wstring installed(const wchar_t* var, const wchar_t* relative) {
     auto path = provider::under(var, relative);
     return fileExists(path) ? path : std::wstring{};
 }
-std::wstring onPath(const std::wstring& name) {
+std::wstring onPath(std::wstring_view name) {
     auto dirs = environment(L"PATH");
+    const std::wstring_view paths(dirs);
     for (size_t pos = 0; pos < dirs.size();) {
-        auto end = dirs.find(L';', pos);
-        auto segment = dirs.substr(pos, end == dirs.npos ? dirs.npos : end - pos);
+        auto end = paths.find(L';', pos);
+        auto segment = paths.substr(pos, end == paths.npos ? paths.npos : end - pos);
         if (segment.size() > 1 && segment.front() == L'"' && segment.back() == L'"')
             segment = segment.substr(1, segment.size() - 2);
         const auto& dir = segment;
         if (!pathRoot(dir).empty())
             for (auto ext : {L".exe", L".cmd"}) {
-                auto path = joinPath(dir, name + ext);
+                const auto separator = dir.ends_with(L'\\') || dir.ends_with(L'/') ? L"" : L"\\";
+                auto path = joinText({dir, separator, name, ext});
                 if (fileExists(path)) return path;
             }
         if (end == dirs.npos) break;
@@ -93,7 +96,6 @@ std::wstring provider::findExecutableOnPath(const std::wstring& name) {
 }
 
 SrwLock& providerGate(ProviderKind provider) {
-    static SrwLock gates[3];
     return gates[static_cast<size_t>(provider)];
 }
 
@@ -118,6 +120,7 @@ AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
         parseClaudeUsage(q, j);
     else
         parseAntigravityUsage(q, j);
+    orderQuotaWindows(q);
     if (q.windows.empty()) q.error = "Quota unavailable";
     return q;
 }
@@ -144,26 +147,24 @@ bool exchange(ProviderKind p, Json& auth, CancelToken stop, provider::OAuthReque
     const auto section = codex ? "tokens" : "claudeAiOauth";
     Json tokens = auth[section];
     const auto key = codex ? "refresh_token" : "refreshToken";
-    if (tokens[key].text().empty()) return false;
+    if (tokens[key].stringView().empty()) return false;
     Json form = Json::object();
-    form.set("grant_type", Json::str("refresh_token"));
-    form.set("client_id",
-             Json::str(codex ? "app_EMoamEEZ73f0CkXaXp7hrann" : "9d1c250a-e61b-44d9-88ed-5944d1962f5e"));
+    form.setString("grant_type", "refresh_token");
+    form.setString("client_id", codex ? "app_EMoamEEZ73f0CkXaXp7hrann" : "9d1c250a-e61b-44d9-88ed-5944d1962f5e");
     form.set("refresh_token", tokens[key]);
     auto res =
         send(codex ? L"auth.openai.com" : L"platform.claude.com", codex ? L"/oauth/token" : L"/v1/oauth/token",
              L"Content-Type: application/json", form.dump(), stop);
     const auto& result = res.data;
-    if (!provider::visibleAscii(result["access_token"].text())) return false;
+    if (!provider::visibleAscii(result["access_token"].stringView())) return false;
     tokens.set(codex ? "access_token" : "accessToken", result["access_token"]);
-    if (!result["refresh_token"].text().empty()) tokens.set(key, result["refresh_token"]);
+    if (!result["refresh_token"].stringView().empty()) tokens.set(key, result["refresh_token"]);
     if (codex) {
         if (result["id_token"].kind == Json::String) tokens.set("id_token", result["id_token"]);
-        auth.set("last_refresh", Json::str(formatIsoTimestamp(nowEpochSeconds())));
+        auth.setString("last_refresh", formatIsoTimestamp(nowEpochSeconds()));
     } else {
         auto seconds = integer(result["expires_in"], INT32_MAX);
-        if (seconds >= 0)
-            tokens.set("expiresAt", Json::num(static_cast<double>((nowEpochSeconds() + seconds) * 1000)));
+        if (seconds >= 0) tokens.setNumber("expiresAt", static_cast<double>((nowEpochSeconds() + seconds) * 1000));
     }
     auth.set(section, std::move(tokens));
     return true;

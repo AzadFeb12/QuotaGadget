@@ -2,6 +2,7 @@
 #include "core/Scheduler.h"
 #include "platform/FileSystem.h"
 #include "ui/Layout.h"
+#include "ui/TooltipWindow.h"
 #include "providers/ProviderCommon.h"
 #include "ui/WorkerQueue.h"
 #include <array>
@@ -57,7 +58,7 @@ void coreContracts() {
     const auto serialized = serializeConfigJson(config);
     require(!serialized["collapsed"].flag(true) && !serialized["compact"].flag(true) &&
                 serialized["future"].number() == 123 &&
-                serialized["accounts"].items.front()["extra"].number() == 9,
+                serialized["accounts"].items().front()["extra"].number() == 9,
             "Mode and unknown fields persist");
     constexpr int64_t now = 200000;
     const cliUpdate::CliUpdateSchedule retry{now, now - 600, now + 900, 4};
@@ -114,6 +115,17 @@ void typedWorker() {
 }
 
 void widgetMenuAndTooltips() {
+    Surface surface;
+    const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
+    const auto measured = makeTooltipLayout(surface, cjk, false, 1000, 200);
+    require(measured.items.size() == 1 && measured.items.front().text == cjk && measured.items.front().wrap &&
+                measured.items.front().rect.h > 18 && measured.width <= 270,
+            "CJK tooltip uses measured glyph width");
+
+    require(makeTooltipLayout(surface, L"Refresh", false, 1000, 200).width < 100,
+            "single-word tooltip hugs its measured text");
+    const auto origin = tooltipOrigin({860, 90, 1000, 180}, {0, 0, 1000, 800}, {980, 115}, {220, 80}, 6);
+    require(origin.x == 634 && origin.y == 115, "right-edge tooltip fits left of owner without overlap");
     const auto normal = buildWidgetContextMenu(false);
     const auto compact = buildWidgetContextMenu(true);
     const std::array expectedActions{Action::Refresh, Action::ToggleCompact, Action::Settings,
@@ -135,27 +147,32 @@ void widgetMenuAndTooltips() {
     codex.quota.fetchedEpoch = now - 901;
     codex.quota.windows = {{"5h", 14, now + 17280}, {"Week", 34, now + 597600}};
     const auto tip = formatAccountTooltip(codex, now);
-    require(tip.starts_with(L"sample@example.test · Codex · Pro") && tip.find(L"5h · 86% remaining") != tip.npos &&
-                tip.find(L"in 4h48m") != tip.npos && tip.find(L"7d · 66% remaining") != tip.npos &&
-                tip.find(L"in 6d22h") != tip.npos && tip.find(L"Resets ") != tip.npos &&
-                tip.find(L"(local)") != tip.npos && tip.find(L"1 saved reset") != tip.npos &&
-                tip.find(L"Cached quota") != tip.npos,
+    require(tip.starts_with(L"Codex · Pro\nsample@example.test") && tip.find(L"5h · 86%") != tip.npos &&
+                tip.find(L"in 4h48m") != tip.npos && tip.find(L"Wk · 66%") != tip.npos &&
+                tip.find(L"in 6d22h") != tip.npos && tip.find(L" (") != tip.npos &&
+                tip.find(L"1 saved reset") != tip.npos && tip.find(L"Cached quota") != tip.npos,
             "Compact tooltip includes identity, remaining percentages and reset information");
 
     AccountRow ag{{ProviderKind::Antigravity, {}}, {}};
     ag.quota.tier = "Ultra";
     ag.quota.fetchedEpoch = now;
-    ag.quota.windows = {{"Claude/GPT Week", 9, now}};
+    ag.quota.windows = {{"Claude/GPT Week", 9, now}, {"Claude/GPT 5h", 25, now + 1800}};
     AppConfig config;
     config.compact = true;
     config.rows = {codex, ag};
     View view;
     view.now = now;
     const auto layout = makeLayout(config, view);
-    require(layout.hit(20, 20).tip == tip && layout.hit(86, 20).tip.starts_with(L"Antigravity · Ultra") &&
-                layout.hit(86, 20).tip.find(L"Claude/GPT 7d · 91% remaining") != tip.npos &&
-                layout.hit(86, 20).tip.ends_with(L" · due"),
-            "Adjacent micro-rings expose their own full tooltip");
+    require(layout.hit(20, 20).index == 0 && layout.hit(86, 20).index == 1,
+            "Adjacent micro-rings expose their own accounts");
+    const auto secondary = formatAccountTooltip(config.rows[layout.hit(86, 20).index], now);
+    require(secondary.starts_with(L"Antigravity · Ultra") &&
+                secondary.find(L"Claude 5h · 75%") < secondary.find(L"Claude Wk · 91% · due") &&
+                makeTooltipLayout(surface, secondary, false, 1000, 300).width <= 270,
+            "Legacy secondary pool uses consistent order and fits the tooltip");
+    const auto tray = formatTraySummary({ag}, now);
+    require(tray.find(L"Claude 5h 75%") < tray.find(L"Claude Wk 91%") && tray.find(L"Claude/GPT") == tray.npos,
+            "tray uses canonical quota labels and order");
 }
 
 } // namespace qg::test

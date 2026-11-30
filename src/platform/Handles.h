@@ -1,9 +1,10 @@
 #pragma once
+#include "core/Error.h"
 
 #include <windows.h>
 #include <winhttp.h>
 #include <atomic>
-#include <system_error>
+#include <stdexcept>
 #include <utility>
 
 namespace qg {
@@ -34,11 +35,14 @@ public:
             return value != T{};
     }
 
-    void close() noexcept {
-        if (*this) Close(value);
-        value = T{};
-    }
+    void close() noexcept;
 };
+
+template <class T, auto Close, bool HasInvalidSentinel>
+void UniqueHandle<T, Close, HasInvalidSentinel>::close() noexcept {
+    if (*this) Close(value);
+    value = T{};
+}
 
 using KernelHandle = UniqueHandle<HANDLE, CloseHandle, true>;
 using RegKeyHandle = UniqueHandle<HKEY, RegCloseKey>;
@@ -73,7 +77,7 @@ class CancelSource {
 
 public:
     CancelSource() {
-        if (!signal) throw std::system_error(static_cast<int>(GetLastError()), std::system_category());
+        if (!signal) fail("Could not create the cancellation event");
     }
     CancelToken token() const noexcept { return CancelToken(&cancelled, signal.value); }
     void requestStop() noexcept {
@@ -91,27 +95,10 @@ class SrwLockGuard {
     SrwLock* owner{};
 
 public:
-    explicit SrwLockGuard(SrwLock& lock) noexcept : owner(&lock) { AcquireSRWLockExclusive(&lock.lock); }
-    SrwLockGuard(SrwLock& lock, CancelToken stop) noexcept {
-        while (!stop.stop_requested()) {
-            if (TryAcquireSRWLockExclusive(&lock.lock)) {
-                owner = &lock;
-                break;
-            }
-            if (stop.wait(25)) break;
-        }
-    }
-    SrwLockGuard(SrwLock& lock, bool tryOnly) noexcept {
-        if (tryOnly) {
-            if (TryAcquireSRWLockExclusive(&lock.lock)) owner = &lock;
-        } else {
-            AcquireSRWLockExclusive(&lock.lock);
-            owner = &lock;
-        }
-    }
-    ~SrwLockGuard() {
-        if (owner) ReleaseSRWLockExclusive(&owner->lock);
-    }
+    explicit SrwLockGuard(SrwLock&) noexcept;
+    SrwLockGuard(SrwLock&, CancelToken) noexcept;
+    SrwLockGuard(SrwLock&, bool tryOnly) noexcept;
+    ~SrwLockGuard();
     SrwLockGuard(const SrwLockGuard&) = delete;
     SrwLockGuard& operator=(const SrwLockGuard&) = delete;
     explicit operator bool() const noexcept { return owner != nullptr; }
