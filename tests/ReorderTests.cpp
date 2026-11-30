@@ -1,4 +1,5 @@
 #include "Reorder.h"
+#include <array>
 #include <stdexcept>
 
 namespace {
@@ -42,4 +43,20 @@ void reorderTests() {
     drag.finish(true, 3070);
     check(drag.lifted() == 0 && near(drag.offset(0), 0) && near(drag.offset(1), -38), "upward reorder carries positions with accounts");
     check(!drag.advance(3210), "upward reorder settles");
+
+    // Starting a second drag while cancel or drop animation is settling must
+    // preserve the currently displayed positions until the pointer moves.
+    drag.begin(3, 0);
+    drag.move(82, 8, 4000);
+    drag.finish(false, 4050);
+    check(drag.advance(4080), "cancel is still settling before a new press");
+    const std::array offsets{drag.offset(0),drag.offset(1),drag.offset(2)};
+    drag.begin(3, 1);
+    check(drag.dragging() && drag.lifted()==1 && near(drag.offset(0),offsets[0]) &&
+        near(drag.offset(1),offsets[1]) && near(drag.offset(2),offsets[2]),
+        "a new Settings drag starts from the displayed positions");
+    drag.finish(false, 4080);
+    check(!drag.advance(4220) && drag.lifted()==-1 && drag.target()==-1 &&
+        near(drag.offset(0),0) && near(drag.offset(1),0) && near(drag.offset(2),0),
+        "repeated cancellation restores every slot and leaves the timer inactive");
 }

@@ -1,4 +1,5 @@
 #include "Storage.h"
+#include "WindowCommon.h"
 #include "WinHandle.h"
 #include <objbase.h>
 #include <winioctl.h>
@@ -104,7 +105,9 @@ void skinCompatibility() {
         Example{R"({"skin":"radial","collapsed":true})",Skin::Radial,"radial"},
         Example{R"({"skin":"pill","collapsed":false})",Skin::Pill,"pill"},
         Example{R"({"skin":"unknown","collapsed":true})",Skin::Card,"card"}}) {
-        writeAtomic(f.config,example.document);
+        auto fixture=Json::parse(example.document);
+        fixture.set("future",Json::parse(R"({"layout":["keep",42]})"));
+        writeAtomic(f.config,fixture.dump());
         Config c=loadConfig(f.config);
         check(c.skin==example.skin && c.lastExpandedSkin==(example.skin==Skin::Radial ? Skin::Radial : Skin::Card),
               "load skin and expanded preference from legacy and explicit settings");
@@ -112,13 +115,32 @@ void skinCompatibility() {
         const auto saved=Json::parse(readFile(f.config));
         check(saved["skin"].text()==example.serialized && saved["collapsed"].kind==Json::Boolean &&
               saved["collapsed"].flag()==(example.skin==Skin::Pill),"save synchronized skin and legacy collapsed flag");
+        check(saved["future"].dump()==fixture["future"].dump(),"skin save preserves unknown settings");
+        check(loadConfig(f.config).skin==example.skin,"reload the saved skin");
     }
     Config c;
     for (Skin expanded : {Skin::Radial,Skin::Card}) {
         c.setSkin(expanded);
         c.setSkin(Skin::Pill);
+        check(c.skin==Skin::Pill && c.lastExpandedSkin==expanded,"collapsing remembers the expanded skin");
         c.setSkin(c.lastExpandedSkin);
         check(c.skin==expanded,"expanding the pill restores the most recent expanded skin");
+    }
+}
+void windowChrome() {
+    struct Popup {
+        HWND hwnd=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_NOREDIRECTIONBITMAP,L"STATIC",L"",
+            WS_POPUP,-3200,-3200,128,128,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+        ~Popup() { if (hwnd) DestroyWindow(hwnd); }
+    } popup;
+    check(popup.hwnd && !IsWindowVisible(popup.hwnd),"create hidden popup for the DWM test");
+    for (bool light : {false,true}) {
+        applyWindowChrome(popup.hwnd,light);
+        check((GetWindowLongPtrW(popup.hwnd,GWL_EXSTYLE)&WS_EX_NOREDIRECTIONBITMAP)!=0,
+            "chrome preserves the DirectComposition no-redirection style");
+        BOOL enabled=TRUE;
+        check(SUCCEEDED(DwmGetWindowAttribute(popup.hwnd,DWMWA_NCRENDERING_ENABLED,&enabled,sizeof(enabled))) &&
+            enabled==FALSE,"DWM non-client rendering is disabled");
     }
 }
 void invalidProfile() {
@@ -211,7 +233,8 @@ int main() {
     const Case cases[]={{"JSON round trip",jsonRoundTrip},{"malformed JSON",invalidJson},{"settings compatibility",configRoundTrip},
         {"profile validation",invalidProfile},{"cache compatibility",cacheCompatibility},{"atomic persistence",atomicWrite},
         {"display data",timestampsAndLabels},{"theme preference",themePreference},{"skin compatibility",skinCompatibility},
-        {"layout and hit testing",layoutTests},{"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
+        {"layout and hit testing",layoutTests},{"frameless DWM popup",windowChrome},
+        {"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
         {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},
         {"isolated provider login",providerLoginTests},{"radial layout",radialLayoutTests},{"animated Settings reorder",reorderTests}};
     int failed=0;

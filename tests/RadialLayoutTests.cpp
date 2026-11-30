@@ -40,7 +40,7 @@ void renderedInkContrast(bool light) {
     ComPtr<ID2D1Factory> d2d;
     ComPtr<ID2D1RenderTarget> target;
     require(SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic))) &&
-        SUCCEEDED(wic->CreateBitmap(360, 112, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
+        SUCCEEDED(wic->CreateBitmap(572, 800, GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap)) &&
         SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf())) &&
         SUCCEEDED(d2d->CreateWicBitmapRenderTarget(bitmap.Get(), D2D1::RenderTargetProperties(
             D2D1_RENDER_TARGET_TYPE_SOFTWARE,
@@ -64,12 +64,36 @@ void renderedInkContrast(bool light) {
         require(SUCCEEDED(bitmap->CopyPixels(&rect, 4, 4, bgra.data())), "read rendered alpha and ink");
         return bgra;
     };
-    target->BeginDraw();
-    target->Clear(D2D1::ColorF(0,0.f));
-    require(SUCCEEDED(renderer.draw(target.Get(),layout)) && SUCCEEDED(target->EndDraw()), "draw transparent surface");
-    const auto body=sample(116,40), edge=sample(0,56);
-    require(sample(0,0)[3]==0 && std::abs(body[3]-(light ? .88 : .86)*255)<=1 && edge==body,
-        "corners are transparent and the vertical glass edge has no stroke");
+    config.rows={{{Provider::Codex,{}},{}},{{Provider::Claude,{}},{}},{{Provider::Antigravity,{}},{}}};
+    for (Skin skin : {Skin::Card,Skin::Radial,Skin::Pill}) {
+        config.setSkin(skin);
+        const auto gadget=makeLayout(config,view);
+        require(gadget.cards.empty() && std::none_of(gadget.regions.begin(),gadget.regions.end(),
+            [](const Region& region) { return region.hit.action==Action::Account; }),
+            "all gadget skins leave account reordering to Settings");
+    }
+    constexpr std::array<std::pair<Face,Skin>,4> surfaces{{
+        {Face::Gadget,Skin::Card}, {Face::Gadget,Skin::Radial},
+        {Face::Gadget,Skin::Pill}, {Face::Settings,Skin::Card}
+    }};
+    for (const auto& [face,skin] : surfaces) {
+        config.setSkin(skin);
+        view.face=face;
+        view.maxHeight=400;
+        const auto surface=makeLayout(config,view);
+        const int right=static_cast<int>(surface.width*2)-1, bottom=static_cast<int>(surface.height*2)-1;
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0,0.f));
+        const auto drawn=renderer.draw(target.Get(),surface);
+        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn),"draw transparent gadget or Settings");
+        require(sample(0,0)[3]==0 && sample(right,0)[3]==0 &&
+            sample(0,bottom)[3]==0 && sample(right,bottom)[3]==0,"all four surface corners are transparent");
+        const auto glass=sample(3,bottom/2);
+        require(std::abs(glass[3]-(light ? .88 : .86)*255)<=1 &&
+            sample(0,bottom/2)==glass && sample(right,bottom/2)==glass &&
+            sample(right/2,0)==glass && sample(right/2,bottom)==glass,
+            "glass has the same color and opacity at all four edges, with no perimeter stroke");
+    }
     target->BeginDraw();
     target->Clear(D2D1::ColorF(light ? 0xeef2f8 : 0x1c1f27));
     const auto draw = renderer.draw(target.Get(), layout);
