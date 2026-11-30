@@ -287,7 +287,7 @@ Quota provider::fetchAntigravity(bool manual, std::stop_token stop, std::string 
 bool canImport(const Account& a) {
     if (a.provider!=Provider::Antigravity) return provider::hasDefaultLogin(a);
     try {
-        return hasDesktopProvider(a.provider) ||
+        return provider::hasDefaultLogin(a) ||
             (!provider::findCli(a.provider).empty() && !provider::agyEmail().empty());
     } catch (const std::exception&) { return false; }
 }

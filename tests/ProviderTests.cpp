@@ -92,6 +92,7 @@ void daemonFetch(const fs::path& root) {
     hub.set("csrfToken",Json::str("synthetic-test")); hub.set("httpPort",Json::num(ntohs(addr.sin_port)));
     writeAtomic(dir/L"hub_fixture.json",hub.dump());
     Socket first{INVALID_SOCKET}, second{INVALID_SOCKET};
+    check(canImport({Provider::Antigravity,{}}),"running daemon is available for import without CLI");
     bool served=false;
     std::jthread thread([&]{
         served=serve(server.s,first,"RetrieveUserQuotaSummary",R"({"response":{"groups":[{"buckets":[
@@ -290,7 +291,12 @@ void antigravityTests() {
              path(L"PATH",t.dir/L"bin");
     fs::create_directory(t.dir/L"bin");
     daemonFetch(t.dir);
-    fs::remove(t.dir/L".gemini/antigravity/daemon/hub_fixture.json");
+    const auto hub=t.dir/L".gemini/antigravity/daemon/hub_fixture.json";
+    auto stopped=Json::parse(readFile(hub));
+    stopped.set("pid",Json::num(0));
+    writeAtomic(hub,stopped.dump());
+    check(!canImport({Provider::Antigravity,{}}),"expired daemon registration is unavailable for import");
+    fs::remove(hub);
     auto agy=t.dir/L"bin/agy.cmd";
     writeAtomic(agy,
         "@echo off\r\nif \"%1\"==\"acp\" goto tier\r\n"

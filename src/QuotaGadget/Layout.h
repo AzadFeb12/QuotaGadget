@@ -1,16 +1,17 @@
 #pragma once
 #include "Storage.h"
+#include "Reorder.h"
 
-enum class Face { Expanded, Compact, Settings };
+enum class Face { Gadget, Settings };
 enum class Action { Surface, Refresh, Collapse, Settings, Done, Account, Detail, Remove,
     AddCodex, AddClaude, AddAntigravity, Cancel, AlwaysOnTop, StartWithWindows,
-    ThemeAuto, ThemeDark, ThemeLight, Hide, Quit };
+    SkinCard, SkinRadial, SkinPill, ThemeAuto, ThemeDark, ThemeLight, Hide, Quit };
 
 struct View {
-    Face face = Face::Expanded;
-    bool light = false, signingIn = false;
+    Face face = Face::Gadget;
+    bool light = false, signingIn = false, hovered = false;
     std::wstring status;
-    int drag = -1, slot = -1;
+    Reorder reorder;
     float spin = 0, scroll = 0, maxHeight = 960, maxWidth = 1024;
     int64_t now = 0;
 };
@@ -23,9 +24,9 @@ struct Hit {
     int index = -1;
     std::wstring tip;
 };
-enum class Ink { Glass, Primary, Secondary, SecondaryText, Card, Track, Border, Specular, Accent, Pill,
+enum class Ink { Glass, Primary, Secondary, SecondaryText, Track, Divider, Elevated, Accent, Pill,
     Mint, Amber, Coral, White, DarkTaskbar, LightTaskbar, DarkInk, LightInk };
-enum class Mark { Box, Outline, Text, Meter, Codex, Claude, Antigravity, Refresh, Up, Down,
+enum class Mark { Box, Shadow, Text, Meter, Codex, Claude, Antigravity, Refresh, Up, Down,
     Gear, Close, Grip, TrayDark, TrayLight, Arc };
 enum class Align { Left, Center, Right };
 struct Item {
@@ -44,13 +45,11 @@ struct Region { Rect rect; Hit hit; bool clipped{}; };
 struct Layout {
     float width = 286, height{}, maxScroll{}, scroll{};
     bool light{};
-    float cornerRadius{};
+    float cornerRadius = 16;
     Rect viewport;
     std::vector<Item> items;
     std::vector<Region> regions;
     std::vector<Rect> cards;
     Hit hit(float x, float y) const;
-    int dropSlot(float y) const;
-    int dropDestination(int source, int slot) const;
 };
 Layout makeLayout(const Config&, const View&);

@@ -1,22 +1,22 @@
 # QuotaGadget
 
-QuotaGadget v1.0 displays remaining usage and reset countdowns on the Windows desktop. Both editions are standalone x64 executables built with C++20 and Direct2D. They refresh on launch and every five minutes, support dark and light Windows 11 Acrylic, and follow the taskbar theme for the tray icon. They require no additional runtime.
+QuotaGadget v1.0 displays remaining Codex, Claude Code, and Antigravity usage on the Windows desktop. One standalone x64 executable contains three skins, built with C++20, Direct2D, and DirectComposition. It refreshes on launch and every five minutes.
 
-## Full edition · QuotaGadget.exe
+## Skins and controls
 
-The expanded card shows Codex, Claude Code, and Antigravity accounts together. Click the circular arrow for an immediate refresh, including the current Antigravity tier. Hover over a meter for its local reset time, a name for the full account label, or the saved-reset count for expiry dates. Drag an account header to reorder the cards. The chevron switches between the card and the compact pill.
+Choose a skin in **Settings → Skin**. All three use the same accounts and display order.
 
-The gear opens Settings in the same window. Add a provider to import its available default login or start a browser sign-in. Additional Codex and Claude accounts have their own CLI profile. Removing a row clears its cached quota and keeps the profile on disk. Settings also controls the theme, window stacking, and Windows startup. The tray icon shows or hides the gadget on click and offers Refresh and Quit on right-click.
+- **Card** shows quota meters, reset countdowns, and subscription details. Hover over a meter for the local reset time or the saved-reset count for expiry dates. The chevron collapses the card.
+- **Radial** shows remaining quota as arcs around each provider icon. Hover for account details, reset times, and the corner refresh and Settings controls. Double-click the surface for an immediate refresh.
+- **Pill** shows provider icons, remaining percentages, refresh, and an expand chevron. The chevron returns to the last expanded skin used in this session. Double-clicking the Card or Pill surface also toggles between them.
 
-## Minimal edition · QuotaGadget-Minimal.exe
+Drag the surface to move the gadget. To reorder accounts, open **Settings** and drag an account by its grip. Release to save the order or press Esc to cancel. Click the tray icon to show or hide the gadget. Right-click it for visibility, refresh, Settings, and Quit.
 
-Minimal detects the default Codex sign-in and the running Antigravity desktop app. A ring around each provider icon shows its remaining quota. The upper arc shows the five-hour window and the lower arc shows the week. A single window gets one continuous arc. Antigravity displays Gemini quotas only. When neither provider is available, the card displays “Waiting for desktop apps…”.
+## Accounts and preferences
 
-Drag anywhere to move the card, double-click to refresh, or click the tray icon to hide or show it. Right-click the tray icon and choose **Exit** to quit. Minimal shares window placement, Always on Top, and the theme preference with Full. Its desktop mode reads the existing Codex login and queries the local Antigravity daemon without launching a CLI, renewing credentials, or keeping a quota cache.
+In Settings, add a provider to import its available default login or start a browser sign-in. Imported default profiles are read-only. Additional Codex and Claude accounts have their own CLI profiles. Removing an account clears its cached quota and keeps the profile on disk. Claude can use local Claude Desktop usage history. For Antigravity, the gadget checks the running daemon first, then tries the installed `agy` CLI.
 
-## Data and providers
-
-Both editions use `%APPDATA%\QuotaGadget\accounts.json` for settings. The Auto theme follows the Windows app theme. Full keeps cached quotas alongside this file and additional CLI profiles under the `profiles` subdirectory. Imported default profiles are read-only. Codex and Claude need a valid provider sign-in for online quota requests. Full can also use local Claude Desktop usage history. For Antigravity, Full checks the running daemon first, then tries the installed `agy` CLI.
+Settings also controls Always on top, Start with Windows, and the Auto, Dark, and Light themes. Auto follows the Windows app theme. Preferences and account order are stored in `%APPDATA%\QuotaGadget\accounts.json`, cached quotas in the adjacent `cache.json`, and additional CLI profiles under `profiles`. Older configurations open in Card or Pill according to their saved collapsed state.
 
 ## Build and test
 
@@ -26,13 +26,12 @@ Use a Windows x64 Visual Studio Native Tools shell with MSVC and the Windows SDK
 powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\v1-previews
 ~~~
 
-The script runs the native tests and writes both executables to `dist-v1`. The preview option renders seven Full PNGs and three Minimal PNGs at 192 DPI using synthetic data. Omit the option for a regular build.
+The script runs the native tests and writes `dist-v1\QuotaGadget.exe`. The preview option renders nine PNGs at 192 DPI using synthetic data, covering Card, Radial, Pill, and Settings in both themes plus a tray icon sheet. Omit the option for a regular build.
 
-To inspect either edition with synthetic data, point it at a separate settings file outside the normal application data folder. Isolated mode displays the sibling `cache.json`, skips live provider requests and sign-in, and saves preferences locally. The optional tray flag suppresses the notification icon.
+To inspect the gadget with synthetic data, point it at a separate settings file outside the normal application data folder. Isolated mode displays the sibling `cache.json`, skips live provider requests and sign-in, and saves preferences locally. The optional tray flag suppresses the notification icon.
 
 ~~~powershell
 .\dist-v1\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray
-.\dist-v1\QuotaGadget-Minimal.exe --isolated --config .\obj\sample\accounts.json --no-tray
 ~~~
 
 QuotaGadget uses unofficial provider endpoints. Product names and logos belong to their respective owners.

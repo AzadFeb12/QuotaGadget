@@ -15,5 +15,5 @@ private:
     struct State;
     std::unique_ptr<State> state;
 };
-uint32_t quotaGradient(bool light, float fraction);
-void savePreviewPng(Renderer&, const Layout&, const fs::path&, float backdropRadius);
+uint32_t quotaGradient(bool light, float fraction, bool arcStroke = false);
+void savePreviewPng(Renderer&, const Layout&, const fs::path&);

@@ -12,10 +12,8 @@ void desktopHistoryTests();
 void antigravityTests();
 void providerLoginTests();
 void layoutTests();
-void minimalLayoutTests();
-void minimalStorageTests();
-void minimalEditionRoundTripTests();
-void desktopProviderTests();
+void radialLayoutTests();
+void reorderTests();
 namespace {
 void check(bool condition,const char* failure) {
     if (!condition) throw std::runtime_error(failure);
@@ -81,18 +79,46 @@ void configRoundTrip() {
     writeAtomic(f.config,legacy.dump());
     Config c=loadConfig(f.config);
     check(c.theme=="auto" && c.alwaysOnTop && !c.hidden && c.left==-28.25 && !c.top,"legacy defaults");
-    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.collapsed=true;
+    std::reverse(c.rows.begin(),c.rows.end()); c.theme="light"; c.setSkin(Skin::Pill);
     saveConfig(f.config,c);
     auto saved=Json::parse(readFile(f.config));
     check(saved["future"].dump()==legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
         saved["lastCliUpdateUtc"].value==legacy["lastCliUpdateUtc"].value,"preserve unknown settings");
     check(saved["accounts"].items[1]["futureId"].text()=="keep" && loadConfig(f.config).rows[0].account.provider==Provider::Antigravity,"nested data follows reordered account");
-    check(loadConfig(f.config).collapsed && loadConfig(f.config).theme=="light","saved view preferences");
+    check(loadConfig(f.config).skin==Skin::Pill && loadConfig(f.config).theme=="light","saved view preferences");
     for (auto theme : {"auto","dark","light","unknown"}) {
         saved.set("theme",Json::str(theme));
         writeAtomic(f.config,saved.dump());
         const auto config=loadConfig(f.config);
         check(config.theme==(std::string_view(theme)=="unknown" ? "auto" : theme),"persist and normalize theme choices");
+    }
+}
+void skinCompatibility() {
+    Fixture f;
+    struct Example { const char* document; Skin skin; const char* serialized; };
+    for (const auto& example : {
+        Example{R"({})",Skin::Card,"card"},
+        Example{R"({"collapsed":true})",Skin::Pill,"pill"},
+        Example{R"({"skin":null,"collapsed":true})",Skin::Pill,"pill"},
+        Example{R"({"skin":"card","collapsed":true})",Skin::Card,"card"},
+        Example{R"({"skin":"radial","collapsed":true})",Skin::Radial,"radial"},
+        Example{R"({"skin":"pill","collapsed":false})",Skin::Pill,"pill"},
+        Example{R"({"skin":"unknown","collapsed":true})",Skin::Card,"card"}}) {
+        writeAtomic(f.config,example.document);
+        Config c=loadConfig(f.config);
+        check(c.skin==example.skin && c.lastExpandedSkin==(example.skin==Skin::Radial ? Skin::Radial : Skin::Card),
+              "load skin and expanded preference from legacy and explicit settings");
+        saveConfig(f.config,c);
+        const auto saved=Json::parse(readFile(f.config));
+        check(saved["skin"].text()==example.serialized && saved["collapsed"].kind==Json::Boolean &&
+              saved["collapsed"].flag()==(example.skin==Skin::Pill),"save synchronized skin and legacy collapsed flag");
+    }
+    Config c;
+    for (Skin expanded : {Skin::Radial,Skin::Card}) {
+        c.setSkin(expanded);
+        c.setSkin(Skin::Pill);
+        c.setSkin(c.lastExpandedSkin);
+        check(c.skin==expanded,"expanding the pill restores the most recent expanded skin");
     }
 }
 void invalidProfile() {
@@ -184,12 +210,10 @@ int main() {
     struct Case {const char* name; void (*run)();};
     const Case cases[]={{"JSON round trip",jsonRoundTrip},{"malformed JSON",invalidJson},{"settings compatibility",configRoundTrip},
         {"profile validation",invalidProfile},{"cache compatibility",cacheCompatibility},{"atomic persistence",atomicWrite},
-        {"display data",timestampsAndLabels},{"theme preference",themePreference},
+        {"display data",timestampsAndLabels},{"theme preference",themePreference},{"skin compatibility",skinCompatibility},
         {"layout and hit testing",layoutTests},{"provider parsers",providerParserTests},{"owned-only OAuth refresh",oauthTests},
         {"Claude Desktop fallback",desktopHistoryTests},{"Antigravity daemon and CLI fallback",antigravityTests},
-        {"isolated provider login",providerLoginTests},{"Minimal radial layout",minimalLayoutTests},
-        {"shared Minimal settings",minimalStorageTests},{"Full and Minimal settings round trip",minimalEditionRoundTripTests},
-        {"read-only desktop providers",desktopProviderTests}};
+        {"isolated provider login",providerLoginTests},{"radial layout",radialLayoutTests},{"animated Settings reorder",reorderTests}};
     int failed=0;
     for (const auto& test:cases) {
         try {test.run(); std::printf("PASS %s\n",test.name);}

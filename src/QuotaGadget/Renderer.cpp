@@ -12,11 +12,12 @@
 
 using Microsoft::WRL::ComPtr;
 
-uint32_t quotaGradient(bool light, float fraction) {
+uint32_t quotaGradient(bool light, float fraction, bool arcStroke) {
     static constexpr std::array positions{0.0f, .20f, .42f, .68f, 1.0f};
     static constexpr std::array<uint32_t,5> dark{0xf38ba8,0xfab387,0xf9e2af,0xaee4a2,0x94e3ae};
-    static constexpr std::array<uint32_t,5> jewel{0xa81f2d,0x904305,0x824b07,0x106236,0x035f48};
-    const auto& colors = light ? jewel : dark;
+    static constexpr std::array<uint32_t,5> lightText{0xc81e40,0xbd3c18,0xb45309,0x27753b,0x047857};
+    static constexpr std::array<uint32_t,5> lightArc{0xdc264f,0xee6034,0xe7970a,0x72ac41,0x059669};
+    const auto& colors = light ? (arcStroke ? lightArc : lightText) : dark;
     const float t = std::clamp(fraction, 0.0f, 1.0f);
     size_t i = 1;
     while (i + 1 < positions.size() && t > positions[i]) ++i;
@@ -33,25 +34,24 @@ uint32_t quotaGradient(bool light, float fraction) {
 namespace {
 struct Failure { HRESULT hr; };
 void check(HRESULT hr) { if (FAILED(hr)) throw Failure{hr}; }
-D2D1_RECT_F bounds(Rect r, float inset = 0) {
-    return {r.x + inset, r.y + inset, r.x + r.w - inset, r.y + r.h - inset};
+D2D1_RECT_F bounds(Rect r) {
+    return {r.x, r.y, r.x + r.w, r.y + r.h};
 }
-D2D1_ROUNDED_RECT rounded(Rect r, float radius, float inset = 0) {
-    const float rr = std::max(0.0f, std::min({radius, r.w / 2, r.h / 2}) - inset);
-    return {bounds(r, inset), rr, rr};
+D2D1_ROUNDED_RECT rounded(Rect r, float radius) {
+    const float rr = std::min({radius, r.w / 2, r.h / 2});
+    return {bounds(r), rr, rr};
 }
 D2D1_COLOR_F color(Ink ink, bool light) {
     using D2D1::ColorF;
     switch (ink) {
-    case Ink::Glass:     return light ? ColorF(0xfcfdff, .80f) : ColorF(0x181a20, .78f);
+    case Ink::Glass:     return light ? ColorF(0xfafbfe, .88f) : ColorF(0x16181e, .86f);
     case Ink::Primary:   return ColorF(light ? 0x14171f : 0xf3f5f8);
     case Ink::Secondary: return light ? ColorF(0x0f172a, .54f) : ColorF(0xffffff, .52f);
     // Small text needs more contrast than the muted control glyphs on light glass.
     case Ink::SecondaryText: return light ? ColorF(0x0f172a, .69f) : ColorF(0xffffff, .52f);
-    case Ink::Card:      return light ? ColorF(0x0f172a, .032f) : ColorF(0xffffff, .045f);
-    case Ink::Border:    return light ? ColorF(0x0f172a, .10f) : ColorF(0xffffff, .12f);
-    case Ink::Specular:  return ColorF(0xffffff, light ? .92f : .14f);
-    case Ink::Pill:      return light ? ColorF(0xffffff, .70f) : ColorF(0xffffff, .07f);
+    case Ink::Divider:   return ColorF(light ? 0x0f172a : 0xffffff, .07f);
+    case Ink::Elevated:  return ColorF(0xffffff, light ? .92f : .15f);
+    case Ink::Pill:      return light ? ColorF(0x0f172a, .06f) : ColorF(0xffffff, .08f);
     case Ink::Track:     return light ? ColorF(0x0f172a, .10f) : ColorF(0x03060b, .36f);
     case Ink::Accent:    return ColorF(light ? 0x003cff : 0x38bdf8);
     case Ink::DarkTaskbar: return ColorF(0x1c1f27);
@@ -140,8 +140,7 @@ struct Renderer::State {
     ID2D1LinearGradientBrush* gradient(Ink ink, bool light, D2D1_POINT_2F start, D2D1_POINT_2F end, float opacity) {
         auto& g = gradients[{ink,light}];
         if (!g) {
-            auto colors = ink == Ink::Specular ? std::make_pair(color(ink,light), color(Ink::Border,light)) :
-                meterColors(ink,light);
+            auto colors = meterColors(ink,light);
             D2D1_GRADIENT_STOP stops[]{{0,colors.first},{1,colors.second}};
             ComPtr<ID2D1GradientStopCollection> collection;
             check(target->CreateGradientStopCollection(stops, 2, &collection));
@@ -214,10 +213,19 @@ struct Renderer::State {
             target->FillOpacityMask(iconBitmap.Get(),brush.Get(),D2D1_OPACITY_MASK_CONTENT_GRAPHICS,&r,nullptr);
             target->SetAntialiasMode(aa);
         } else target->DrawBitmap(iconBitmap.Get(),r,e.opacity);
-        if (light && e.mark == Mark::Antigravity) {
-            brush->SetColor(color(Ink::Border,light));
-            target->DrawRoundedRectangle(rounded(e.rect, 3.5f, .5f),brush.Get(),1);
+    }
+    void rowShadow(const Item& e, bool light) {
+        // A few translucent fills keep the shadow on both Direct2D presentation paths.
+        brush->SetColor(D2D1::ColorF(0x000000, light ? .028f : .065f));
+        for (float spread : {4.0f, 2.5f, 1.0f}) {
+            Rect r{e.rect.x-spread,e.rect.y+2-spread,e.rect.w+2*spread,e.rect.h+2*spread};
+            target->FillRoundedRectangle(rounded(r,e.radius+spread),brush.Get());
         }
+        // Occlude sibling text while the lifted row crosses it.
+        auto base = color(Ink::Glass,light);
+        base.a = 1;
+        brush->SetColor(base);
+        target->FillRoundedRectangle(rounded(e.rect,e.radius),brush.Get());
     }
     void glyph(const Item& e) {
         const float x = e.rect.x + e.rect.w / 2, y = e.rect.y + e.rect.h / 2;
@@ -311,7 +319,7 @@ struct Renderer::State {
                 // once to avoid a dark outline on the antialiased edge of the colored stroke.
                 const float exposed = std::max(0.0f,track-active) * (light ? .12f : 1.0f);
                 const uint32_t recessed = light ? 0x0f172a : 0x545463;
-                const uint32_t fill = quotaGradient(light,t);
+                const uint32_t fill = quotaGradient(light,t,true);
                 uint32_t pixel = static_cast<uint32_t>(std::lround(255*(active+exposed))) << 24;
                 for (auto shift : {16,8,0}) {
                     const float channel = static_cast<float>((fill >> shift) & 255)*active +
@@ -333,11 +341,9 @@ struct Renderer::State {
         const bool light = layout.light;
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         Rect full{0,0,layout.width,layout.height};
-        const float rad = layout.cornerRadius ? layout.cornerRadius : layout.height == 36 ? 18.0f : 16.0f;
         brush->SetOpacity(1);
         brush->SetColor(color(Ink::Glass,light));
-        target->FillRoundedRectangle(rounded(full,rad),brush.Get());
-        target->DrawRoundedRectangle(rounded(full,rad,.5f),gradient(Ink::Specular,light,{0,0},{0,17},1),1);
+        target->FillRoundedRectangle(rounded(full,layout.cornerRadius),brush.Get());
         bool clipped = false;
         try {
             for (const auto& e : layout.items) {
@@ -354,7 +360,7 @@ struct Renderer::State {
                 case Mark::Text: label(e); break;
                 case Mark::Arc: arc(e,light); break;
                 case Mark::Box: target->FillRoundedRectangle(rounded(e.rect,e.radius),brush.Get()); break;
-                case Mark::Outline: target->DrawRoundedRectangle(rounded(e.rect,e.radius,.5f),brush.Get(),1); break;
+                case Mark::Shadow: rowShadow(e,light); break;
                 case Mark::Meter:
                     target->FillRoundedRectangle(rounded(e.rect,e.radius),gradient(e.ink,light,
                         {e.rect.x,e.rect.y},{e.rect.x+e.rect.w,e.rect.y},e.opacity));
@@ -408,7 +414,7 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const fs::path& path)
 }
 }
 
-void savePreviewPng(Renderer& renderer, const Layout& layout, const fs::path& path, float backdropRadius) {
+void savePreviewPng(Renderer& renderer, const Layout& layout, const fs::path& path) {
     auto wic = imaging();
     ComPtr<ID2D1Factory> d2d;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,d2d.GetAddressOf()));
@@ -421,10 +427,10 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const fs::path& pa
         D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED),192,192),&target));
     target->BeginDraw();
     target->Clear(D2D1::ColorF(0,0));
-    // A neutral desktop under the acrylic tint keeps both previews true to the selected theme.
+    // Composite the glass over a neutral desktop while keeping the corners transparent.
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(color(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar,layout.light),&backdrop));
-    target->FillRoundedRectangle(rounded({0,0,layout.width,layout.height}, backdropRadius),backdrop.Get());
+    target->FillRoundedRectangle(rounded({0,0,layout.width,layout.height}, layout.cornerRadius),backdrop.Get());
     auto hr = renderer.draw(target.Get(),layout);
     check(target->EndDraw());
     check(hr);

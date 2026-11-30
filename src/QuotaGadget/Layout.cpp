@@ -1,4 +1,5 @@
 #include "Layout.h"
+#include "Renderer.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -11,18 +12,6 @@ Hit Layout::hit(float x, float y) const {
     for (auto it = regions.rbegin(); it != regions.rend(); ++it)
         if ((!it->clipped || viewport.contains(x, y)) && it->rect.contains(x, y)) return it->hit;
     return {};
-}
-
-int Layout::dropSlot(float y) const {
-    for (size_t i = 0; i < cards.size(); ++i)
-        if (y < cards[i].y + cards[i].h / 2) return static_cast<int>(i);
-    return static_cast<int>(cards.size());
-}
-
-int Layout::dropDestination(int source, int slot) const {
-    const int count = static_cast<int>(cards.size());
-    if (source < 0 || source >= count || slot < 0 || slot > count) return -1;
-    return slot > source ? slot - 1 : slot;
 }
 
 namespace {
@@ -44,6 +33,17 @@ std::wstring countdown(int64_t end, int64_t now) {
         return std::to_wstring(minutes / 1440) + L"d " + std::to_wstring(minutes / 60 % 24) + L"h";
     if (minutes >= 60)
         return std::to_wstring(minutes / 60) + L"h " + std::to_wstring(minutes % 60) + L"m";
+    return std::to_wstring(minutes) + L"m";
+}
+
+std::wstring radialCountdown(int64_t end, int64_t now) {
+    if (end <= 0) return {};
+    if (end <= now) return L"due";
+    const auto minutes = (end - now) / 60;
+    if (!minutes) return L"<1m";
+    auto pair = [](int64_t n) { return (n < 10 ? L"0" : L"") + std::to_wstring(n); };
+    if (minutes >= 1440) return std::to_wstring(minutes / 1440) + L"d" + pair(minutes / 60 % 24) + L"h";
+    if (minutes >= 60) return std::to_wstring(minutes / 60) + L"h" + pair(minutes % 60) + L"m";
     return std::to_wstring(minutes) + L"m";
 }
 
@@ -74,7 +74,16 @@ const Window* summary(const Quota& quota, std::string_view prefix = {}) {
     return first;
 }
 std::wstring title(const Row& row) {
-    return row.quota.email.empty() ? wide(providerName(row.account.provider)) : wide(row.quota.email);
+    if (!row.quota.email.empty()) return wide(row.quota.email);
+    auto name = wide(providerName(row.account.provider));
+    if (!row.account.profile.empty()) name += L" · " + row.account.profile.filename().wstring();
+    return name;
+}
+std::wstring accountTip(const Row& row) {
+    auto tip = title(row);
+    for (const auto& w : row.quota.windows) tip += L"\n" + detail(w);
+    if (!row.quota.error.empty()) tip += L"\n" + wide(row.quota.error);
+    return tip;
 }
 bool poolWindow(const Window& w) {
     return w.name == "Gemini 5h" || w.name == "Gemini Week" ||
@@ -94,10 +103,11 @@ struct Builder {
         return e;
     }
     void box(Rect r, Ink ink, float radius = 0) { add(Mark::Box, r, ink, radius); }
-    void text(Rect r, std::wstring value, float size = 12, Ink ink = Ink::Primary,
+    Item& text(Rect r, std::wstring value, float size = 12, Ink ink = Ink::Primary,
               bool bold = false, Align align = Align::Left) {
         auto& e = add(Mark::Text, r, ink);
         e.text = std::move(value); e.size = size; e.bold = bold; e.align = align;
+        return e;
     }
     void region(Rect r, Action action, std::wstring tip = {}, int i = -1) {
         if (i >= 0 && (action == Action::Detail || action == Action::Account)) {
@@ -113,9 +123,8 @@ struct Builder {
         add(m, r, Ink::Secondary).angle = m == Mark::Refresh ? v.spin : 0;
         region(r, a, tip);
     }
-    void chip(Rect r, std::wstring name, Ink ink = Ink::Primary, bool framed = true) {
+    void chip(Rect r, std::wstring name, Ink ink = Ink::Primary) {
         box(r, Ink::Pill, r.h / 2);
-        if (framed) add(Mark::Outline, r, Ink::Border, r.h / 2);
         text(r, std::move(name), 10.5f, ink, true, Align::Center);
     }
     void track(Rect r, const Window& w) {
@@ -167,7 +176,7 @@ struct Builder {
                 cy += 30;
             }
         }
-        box({142.5f, y + 3, 1, 69}, Ink::Border);
+        box({142.5f, y + 3, 1, 69}, Ink::Divider);
     }
     float card(int i, float top) {
         const auto& row = cfg.rows[static_cast<size_t>(i)];
@@ -180,13 +189,8 @@ struct Builder {
         const bool showStatus = q.windows.empty() || !q.error.empty() || cached;
         const float height = 42 + (pooled ? 79.0f : 0.0f) + static_cast<float>(standard) * 22 +
             (showStatus ? 18.0f : 0.0f);
-        Rect cardRect{14, top, 258, height};
-        out.cards.push_back(cardRect);
-        opacity = v.drag == i ? 0.46f : 1.0f;
-        box(cardRect, Ink::Card, 11);
-        add(Mark::Outline, cardRect, Ink::Border, 11).opacity = opacity * 0.55f;
         add(providerMark(row.account.provider), {26, top + 10, 16, 16});
-        region({15, top, 256, 34}, Action::Account, title(row), i);
+        region({15, top, 256, 34}, Action::Detail, title(row), i);
         float right = 261;
         if (row.account.provider == Provider::Codex && q.resets >= 0) {
             auto count = std::to_wstring(q.resets);
@@ -195,7 +199,7 @@ struct Builder {
             chip(r, L"↺ " + count);
             auto tip = count + (q.resets == 1 ? L" saved reset" : L" saved resets");
             for (auto expiry : q.expiries) tip += L"\nExpires " + timeText(expiry, false);
-            region(r, Action::Account, tip, i);
+            region(r, Action::Detail, tip, i);
             right -= width + 4;
         }
         if (!q.tier.empty()) {
@@ -221,16 +225,10 @@ struct Builder {
         opacity = 1;
         return top + height;
     }
-    void insertion() {
-        if (v.drag < 0 || v.slot < 0 || v.slot > static_cast<int>(out.cards.size()) || out.cards.empty()) return;
-        const float y = v.slot == static_cast<int>(out.cards.size()) ? out.cards.back().y + out.cards.back().h + 1 :
-            out.cards[static_cast<size_t>(v.slot)].y - 2;
-        box({16, y, 254, 2}, Ink::Accent, 1);
-    }
-    void vertical(float start, float end) {
-        out.height = std::min(end + 14, std::max(94.0f, v.maxHeight));
-        out.viewport = {0, start - 3, out.width, out.height - start + 3};
-        out.maxScroll = std::max(0.0f, end + 14 - out.height);
+    void vertical(float clipTop, float contentHeight) {
+        out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
+        out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
+        out.maxScroll = contentHeight - out.height;
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
         for (auto& e : out.items) if (e.clipped) e.rect.y -= out.scroll;
         for (auto& r : out.regions) if (r.clipped) r.rect.y -= out.scroll;
@@ -240,14 +238,18 @@ struct Builder {
         expandedHeader();
         clipped = true;
         float y = 47;
-        for (size_t i = 0; i < cfg.rows.size(); ++i) y = card(static_cast<int>(i), y) + 9;
+        for (size_t i = 0; i < cfg.rows.size(); ++i) {
+            if (i > 0) {
+                box({22, y + 6, 242, 1}, Ink::Divider);
+                y += 13;
+            }
+            y = card(static_cast<int>(i), y);
+        }
         if (cfg.rows.empty()) {
-            box({14,y,258,43}, Ink::Card, 11);
             text({26,y,238,43}, L"Add an account in Settings", 12, Ink::SecondaryText);
             y += 43;
-        } else y -= 9;
-        insertion();
-        vertical(47, y);
+        }
+        vertical(44, y + 14);
     }
     void compact() {
         clipped = true;
@@ -267,16 +269,14 @@ struct Builder {
                 auto w = summary(q);
                 text({x + 21, 5, 34, 26}, w ? percent(*w) : L"—", 12, Ink::Primary, true);
             }
-            auto tip = title(row);
-            for (const auto& w : q.windows) tip += L"\n" + detail(w);
-            if (!q.error.empty()) tip += L"\n" + wide(q.error);
-            region({x, 1, width, 34}, Action::Detail, tip, static_cast<int>(i));
+            region({x, 1, width, 34}, Action::Detail, accountTip(row), static_cast<int>(i));
             opacity = 1;
             x += width;
         }
         if (cfg.rows.empty()) { text({10, 3, 48, 30}, L"Quota", 13, Ink::Primary, true); x += 48; }
         out.width = std::min(std::max(118.0f, v.maxWidth), x + 59);
         out.height = 36;
+        out.cornerRadius = 18;
         out.viewport = {9, 1, out.width - 68, 34};
         out.maxScroll = x + 59 - out.width;
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
@@ -286,7 +286,102 @@ struct Builder {
         control({out.width - 58, 6, 24, 24}, Mark::Refresh, Action::Refresh, L"Refresh");
         control({out.width - 30, 6, 24, 24}, Mark::Down, Action::Collapse, L"Expand");
     }
+    void radialMetric(const Window& w, std::wstring label, Rect gauge, float y, float start, float sweep) {
+        const float fraction = std::isfinite(w.used) ? static_cast<float>(std::clamp(100.0 - w.used, 0.0, 100.0) / 100) : 0;
+        auto& arc = add(Mark::Arc, gauge);
+        arc.radius = 17; arc.size = 3.8f; arc.angle = start; arc.sweep = sweep; arc.fraction = fraction;
+        text({53,y,18,19}, std::move(label), 11, Ink::SecondaryText).mono = true;
+        auto& pct = text({72,y,30,19}, percent(w), 11, Ink::Primary, true, Align::Right);
+        pct.mono = true; pct.rgb = quotaGradient(v.light, fraction);
+        text({106,y,48,19}, radialCountdown(w.reset, v.now), 11, Ink::SecondaryText, false, Align::Right).mono = true;
+    }
+    void radial() {
+        out.width = 180;
+        clipped = true;
+        float y = 9;
+        for (size_t i = 0; i < cfg.rows.size(); ++i) {
+            if (i > 0) {
+                box({10,y+5,160,1}, Ink::Divider);
+                y += 11;
+            }
+            const auto& row = cfg.rows[i];
+            const bool ag = row.account.provider == Provider::Antigravity;
+            const Window *five = nullptr, *week = nullptr, *other = nullptr;
+            for (const auto& w : row.quota.windows) {
+                if (ag && !w.name.starts_with("Gemini")) continue;
+                if (w.name.ends_with("5h")) five = &w;
+                else if (w.name.ends_with("Week") || w.name.ends_with("Wk") || w.name.ends_with("Weekly")) week = &w;
+                else if (!other) other = &w;
+            }
+            const float top = y;
+            Rect gauge{9,y,38,38};
+            if (five && week) {
+                radialMetric(*five, L"5h", gauge, y, -168, 156);
+                radialMetric(*week, L"Wk", gauge, y+19, 168, -156);
+            } else if (five || week || other) {
+                radialMetric(*(five ? five : week ? week : other), five ? L"5h" : week ? L"Wk" : L"",
+                             gauge, y+9.5f, -212, 244);
+            } else {
+                auto status = wide(row.quota.error);
+                if (status.empty()) status = ag && !row.quota.windows.empty() ? L"Gemini unavailable" :
+                    row.quota.fetched ? L"Quota unavailable" : L"Loading…";
+                text({53,y,101,38}, std::move(status), 11, Ink::SecondaryText);
+            }
+            add(providerMark(row.account.provider), {20,y+11,16,16});
+            y += 38;
+            if (ag) {
+                bool first = true;
+                for (const auto& w : row.quota.windows) {
+                    if (!w.name.starts_with("Claude/GPT")) continue;
+                    if (first) text({12,y,75,17}, L"Claude/GPT", 10.5f, Ink::SecondaryText, true);
+                    auto space = w.name.find(' ');
+                    if (space != w.name.npos) text({84,y,30,17}, period(w.name.substr(space+1)), 10.5f, Ink::SecondaryText);
+                    text({113,y,41,17}, percent(w), 11, Ink::Primary, true, Align::Right);
+                    first = false;
+                    y += 17;
+                }
+            }
+            region({0,top,out.width,y-top}, Action::Detail, accountTip(row), static_cast<int>(i));
+        }
+        if (cfg.rows.empty()) {
+            text({14,y,140,38}, L"Add an account in Settings", 11, Ink::SecondaryText);
+            y += 38;
+        }
+        vertical(4, y + 9);
+        clipped = false;
+        if (v.hovered) {
+            control({157,5,20,21}, Mark::Refresh, Action::Refresh, L"Refresh");
+            control({157,26,20,21}, Mark::Gear, Action::Settings, L"Settings");
+        }
+    }
     void section(float y, const wchar_t* label) { text({16, y, 244, 22}, label, 13, Ink::Primary, true); }
+    void accountRow(int i, bool lifted) {
+        const auto& row = cfg.rows[static_cast<size_t>(i)];
+        auto r = out.cards[static_cast<size_t>(i)];
+        r.y += v.reorder.offset(i);
+        if (lifted) add(Mark::Shadow, r, Ink::Elevated, 8);
+        box(r, lifted ? Ink::Elevated : Ink::Pill, 8);
+        add(Mark::Grip, {20, r.y + 6, 16, 22}, Ink::Secondary);
+        add(providerMark(row.account.provider), {43, r.y + 9, 16, 16});
+        text({67, r.y, 169, 34}, wide(shortLabel(cfg.rows, static_cast<size_t>(i))), 12, Ink::Primary, true);
+        region(r, Action::Account, title(row), i);
+        Rect remove{240, r.y + 4, 28, 26};
+        add(Mark::Close, remove, Ink::Secondary);
+        region(remove, Action::Remove, L"Remove account", i);
+    }
+    void segments(float y, const wchar_t* titleText, const wchar_t* const (&labels)[3],
+                  const Action (&actions)[3], int selected) {
+        text({25,y,62,34}, titleText);
+        Rect group{100,y+4,161,26};
+        box(group, Ink::Pill, 8);
+        for (int j = 0; j < 3; ++j) {
+            Rect r{group.x + 2 + static_cast<float>(j*52), group.y + 2, 52, 22};
+            const bool chosen = j == selected;
+            if (chosen) box(r, Ink::Elevated, 6);
+            text(r, labels[j], 11, chosen ? Ink::Primary : Ink::SecondaryText, chosen, Align::Center);
+            region(r, actions[j]);
+        }
+    }
     void settings() {
         text({15, 10, 150, 29}, L"Settings", 20, Ink::Primary, true);
         Rect done{219, 12, 52, 25};
@@ -294,23 +389,13 @@ struct Builder {
         clipped = true;
         section(47, L"Accounts");
         float y = 72;
-        for (size_t i = 0; i < cfg.rows.size(); ++i) {
-            const auto& row = cfg.rows[i];
-            Rect r{14, y, 258, 34};
-            out.cards.push_back(r);
-            opacity = v.drag == static_cast<int>(i) ? 0.46f : 1.0f;
-            box(r, Ink::Card, 8);
-            add(Mark::Grip, {20, y + 6, 16, 22}, Ink::Secondary);
-            add(providerMark(row.account.provider), {43, y + 9, 16, 16});
-            text({67, y, 169, 34}, wide(shortLabel(cfg.rows, i)), 12, Ink::Primary, true);
-            region(r, Action::Account, title(row), static_cast<int>(i));
-            Rect remove{240, y + 4, 28, 26};
-            add(Mark::Close, remove, Ink::Secondary);
-            region(remove, Action::Remove, L"Remove account", static_cast<int>(i));
-            y += 38;
+        const int lifted = v.reorder.lifted(), count = static_cast<int>(cfg.rows.size());
+        for (int i = 0; i < count; ++i) {
+            out.cards.push_back({14, y, 258, Reorder::height});
+            if (i != lifted) accountRow(i, false);
+            y += Reorder::pitch;
         }
-        opacity = 1;
-        insertion();
+        if (lifted >= 0 && lifted < count) accountRow(lifted, true);
         if (cfg.rows.empty()) { text({18,y,250,22}, L"No accounts added", 12, Ink::SecondaryText); y += 24; }
         y += 8;
         section(y, L"Add account");
@@ -338,44 +423,36 @@ struct Builder {
         y += 9;
         section(y, L"Preferences");
         y += 25;
-        box({14, y, 258, 107}, Ink::Card, 10);
         for (int j = 0; j < 2; ++j) {
             const float cy = y + static_cast<float>(j * 34);
             text({25,cy,170,34}, j == 0 ? L"Always on top" : L"Start with Windows");
             const bool on = j == 0 ? cfg.alwaysOnTop : cfg.startWithWindows;
             Rect toggle{228, cy + 8, 32, 18};
             box(toggle, on ? Ink::Accent : Ink::Track, 9);
-            add(Mark::Outline, toggle, Ink::Border, 9);
             box({on ? 244.0f : 231.0f,cy + 11,12,12}, on && !v.light ? Ink::DarkInk : Ink::White, 6);
             region({16,cy,254,34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
-            box({25,cy + 33,235,0.7f}, Ink::Border);
+            box({25,cy + 33,235,1}, Ink::Divider);
         }
-        text({25,y + 68,62,38}, L"Theme");
-        Rect group{111, y + 75, 149, 24};
-        box(group, Ink::Track, 7);
-        for (int j = 0; j < 3; ++j) {
-            Rect r{group.x + 2 + static_cast<float>(j) * 48.5f, group.y + 2, 48, 20};
-            const bool chosen = cfg.theme == (j == 0 ? "auto" : j == 1 ? "dark" : "light");
-            if (chosen) { box(r, Ink::Pill, 5); add(Mark::Outline, r, Ink::Border, 5); }
-            text(r, j == 0 ? L"Auto" : j == 1 ? L"Dark" : L"Light", 10.5f,
-                 chosen ? Ink::Primary : Ink::SecondaryText, chosen, Align::Center);
-            region(r, j == 0 ? Action::ThemeAuto : j == 1 ? Action::ThemeDark : Action::ThemeLight);
-        }
-        y += 115;
+        segments(y+68, L"Skin", {L"Card",L"Radial",L"Pill"},
+                 {Action::SkinCard,Action::SkinRadial,Action::SkinPill}, static_cast<int>(cfg.skin));
+        segments(y+102, L"Theme", {L"Auto",L"Dark",L"Light"},
+                 {Action::ThemeAuto,Action::ThemeDark,Action::ThemeLight}, cfg.theme == "light" ? 2 : cfg.theme == "dark" ? 1 : 0);
+        y += 144;
         Rect hide{17,y,89,24}, quit{218,y,50,24};
         text(hide, L"Hide to tray", 11, Ink::SecondaryText); region(hide, Action::Hide);
         text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right); region(quit, Action::Quit);
-        vertical(47, y + 24);
+        vertical(44, y + 38);
     }
 };
 }
 
 Layout makeLayout(const Config& config, const View& view) {
     Builder b(config, view);
-    switch (view.face) {
-    case Face::Expanded: b.expanded(); break;
-    case Face::Compact: b.compact(); break;
-    case Face::Settings: b.settings(); break;
+    if (view.face == Face::Settings) b.settings();
+    else switch (config.skin) {
+    case Skin::Card: b.expanded(); break;
+    case Skin::Radial: b.radial(); break;
+    case Skin::Pill: b.compact(); break;
     }
     return std::move(b.out);
 }

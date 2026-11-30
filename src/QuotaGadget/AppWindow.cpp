@@ -11,7 +11,7 @@
 
 namespace {
 constexpr UINT finished=WM_APP+1, trayEvent=WM_APP+2, initialRefresh=WM_APP+3;
-constexpr UINT_PTR pollTimer=1, clockTimer=2, spinTimer=3;
+constexpr UINT_PTR pollTimer=1, clockTimer=2, spinTimer=3, reorderTimer=4;
 constexpr wchar_t windowClass[]=L"QuotaGadget.Desktop.Cpp";
 constexpr wchar_t runKey[]=L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 
@@ -73,7 +73,8 @@ class Gadget {
     Hit pressed;
     POINT start{};
     RECT atPress{};
-    bool captured=false,moved=false;
+    bool captured=false,moved=false,animating=false;
+    float grabOffset=0;
     UINT dpi=96;
     std::vector<std::unique_ptr<Work>> jobs;
 
@@ -116,7 +117,7 @@ class Gadget {
     void theme() {
         view.light=config.lightTheme(systemLight(L"AppsUseLightTheme"));
         lightTray=systemLight(L"SystemUsesLightTheme");
-        applyAcrylic(hwnd,view.light);
+        applyWindowChrome(hwnd,view.light);
     }
     std::wstring summary() const {
         std::wstring result=L"Quota";
@@ -145,6 +146,12 @@ class Gadget {
     }
     void visibility(bool show) {
         if (!show && !tray) {view.status=L"The notification area is unavailable."; arrange(); return;}
+        if (!show) {
+            stopReorder();
+            view.hovered=false;
+            clearTip();
+            arrange();
+        }
         ShowWindow(hwnd,show?SW_SHOW:SW_HIDE);
         config.hidden=!show; save();
         if (show) SetForegroundWindow(hwnd);
@@ -153,13 +160,19 @@ class Gadget {
         HMENU menu=CreatePopupMenu();
         if (!menu) return;
         AppendMenuW(menu,MF_STRING,1,IsWindowVisible(hwnd)?L"Hide gadget":L"Show gadget");
-        AppendMenuW(menu,MF_STRING,2,L"Refresh"); AppendMenuW(menu,MF_STRING,3,L"Quit");
+        AppendMenuW(menu,MF_STRING,2,L"Refresh");
+        AppendMenuW(menu,MF_STRING,3,L"Settings");
+        AppendMenuW(menu,MF_STRING,4,L"Quit");
         POINT p{}; GetCursorPos(&p); SetForegroundWindow(hwnd);
         int choice=TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY|TPM_RIGHTBUTTON,p.x,p.y,0,hwnd,nullptr);
         DestroyMenu(menu); PostMessageW(hwnd,WM_NULL,0,0);
         if (choice==1) visibility(!IsWindowVisible(hwnd));
         if (choice==2) refresh(true);
-        if (choice==3) close();
+        if (choice==3) {
+            if (!IsWindowVisible(hwnd)) visibility(true);
+            activate({Action::Settings,-1,{}});
+        }
+        if (choice==4) close();
     }
     template<class F> void run(Operation op,Account a,F execute) {
         auto job=std::make_unique<Work>(op,std::move(a));
@@ -190,6 +203,7 @@ class Gadget {
     }
     void insert(const Account& a) {
         if (contains(a)) return;
+        if (view.reorder.lifted()>=0 || (captured && pressed.action==Action::Account)) stopReorder();
         config.rows.push_back({a,{}});
         if (!save()) {config.rows.pop_back(); return;}
         fetch(a,false);
@@ -252,14 +266,35 @@ class Gadget {
     void close() {
         if (closing) return;
         closing=true;
+        stopReorder();
         for (UINT_PTR id:{pollTimer,clockTimer,spinTimer}) KillTimer(hwnd,id);
         for (auto& job:jobs) job->thread.request_stop();
         ShowWindow(hwnd,SW_HIDE);
         if (jobs.empty()) DestroyWindow(hwnd);
     }
-    void cancelDrag() {
-        captured=false; moved=false; view.drag=-1; view.slot=-1;
+    void releasePointer() {
+        captured=false; moved=false;
         if (GetCapture()==hwnd) ReleaseCapture();
+    }
+    void stopReorder() {
+        if (animating) KillTimer(hwnd,reorderTimer);
+        animating=false;
+        view.reorder={};
+        releasePointer();
+    }
+    void animationFrame(uint64_t now) {
+        bool active=view.reorder.advance(now);
+        if (active && !animating) animating=SetTimer(hwnd,reorderTimer,16,nullptr)!=0;
+        if (!active && animating) { KillTimer(hwnd,reorderTimer); animating=false; }
+        if (active && !animating) view.reorder={};
+        layout=makeLayout(config,view);
+        InvalidateRect(hwnd,nullptr,FALSE);
+    }
+    void cancelDrag() {
+        auto now=GetTickCount64();
+        view.reorder.finish(false,now);
+        releasePointer();
+        animationFrame(now);
     }
     void clearTip() {
         if (tooltip && !tip.empty()) SendMessageW(tooltip,TTM_TRACKACTIVATE,FALSE,reinterpret_cast<LPARAM>(&tool));
@@ -276,16 +311,26 @@ class Gadget {
         SendMessageW(tooltip,TTM_TRACKPOSITION,0,MAKELPARAM(p.x,p.y));
         SendMessageW(tooltip,TTM_TRACKACTIVATE,TRUE,reinterpret_cast<LPARAM>(&tool));
     }
+    void selectSkin(Skin skin) {
+        const auto previous=config.skin, expanded=config.lastExpandedSkin;
+        config.setSkin(skin);
+        if (!save()) {config.skin=previous; config.lastExpandedSkin=expanded;}
+    }
     void activate(Hit button) {
+        clearTip();
         switch (button.action) {
         case Action::Refresh: refresh(true); return;
         case Action::Collapse:
-            config.collapsed=!config.collapsed;
-            view.face=config.collapsed?Face::Compact:Face::Expanded; view.scroll=0; save(); break;
+            selectSkin(config.skin==Skin::Pill?config.lastExpandedSkin:Skin::Pill);
+            view.scroll=0; break;
+        case Action::SkinCard: selectSkin(Skin::Card); break;
+        case Action::SkinRadial: selectSkin(Skin::Radial); break;
+        case Action::SkinPill: selectSkin(Skin::Pill); break;
         case Action::Settings: view.face=Face::Settings; view.scroll=0; break;
-        case Action::Done: view.face=config.collapsed?Face::Compact:Face::Expanded; view.scroll=0; break;
+        case Action::Done: stopReorder(); view.face=Face::Gadget; view.scroll=0; break;
         case Action::Remove:
             if (button.index>=0 && static_cast<size_t>(button.index)<config.rows.size()) {
+                stopReorder();
                 auto it=config.rows.begin()+button.index;
                 auto old=std::move(*it); config.rows.erase(it);
                 if (!save()) config.rows.insert(config.rows.begin()+button.index,std::move(old));
@@ -319,8 +364,19 @@ class Gadget {
         }
         arrange(); updateTray();
     }
+    static bool movable(Action action) { return action==Action::Surface || action==Action::Detail; }
+    void moveRow(float clientY) {
+        if (layout.cards.empty()) return;
+        auto now=GetTickCount64();
+        view.reorder.move(clientY-layout.cards.front().y,grabOffset,now);
+        animationFrame(now);
+    }
     void mouseMove(LPARAM lp) {
         if (!captured) {
+            if (!view.hovered) {
+                view.hovered=true;
+                if (view.face==Face::Gadget && config.skin==Skin::Radial) arrange();
+            }
             if (!tip.empty() && hit(lp).tip!=tip) clearTip();
             if (tip.empty()) {
                 TRACKMOUSEEVENT track{sizeof(track),TME_HOVER|TME_LEAVE,hwnd,HOVER_DEFAULT};
@@ -328,37 +384,43 @@ class Gadget {
             }
             return;
         }
-        POINT p{}; GetCursorPos(&p);
-        if (!moved && (abs(p.x-start.x)>=GetSystemMetrics(SM_CXDRAG) || abs(p.y-start.y)>=GetSystemMetrics(SM_CYDRAG))) moved=true;
+        POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ClientToScreen(hwnd,&p);
+        if (!moved && (std::abs(dips(p.x-start.x))>4 || std::abs(dips(p.y-start.y))>4)) moved=true;
         if (!moved) return;
-        if (pressed.action==Action::Account && view.face!=Face::Compact) {
-            view.drag=pressed.index; view.slot=layout.dropSlot(dips(GET_Y_LPARAM(lp))); arrange();
-        } else if (pressed.action==Action::Surface) {
+        if (pressed.action==Action::Account && view.face==Face::Settings) {
+            if (!view.reorder.dragging()) view.reorder.begin(config.rows.size(),pressed.index);
+            moveRow(dips(GET_Y_LPARAM(lp)));
+        } else if (movable(pressed.action)) {
             SetWindowPos(hwnd,nullptr,atPress.left+p.x-start.x,atPress.top+p.y-start.y,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
         }
     }
     void mouseUp(LPARAM lp) {
         if (!captured) return;
         Hit released=hit(lp);
-        if (view.drag>=0 && view.slot>=0) {
+        const bool savePosition=moved && movable(pressed.action);
+        if (view.reorder.dragging()) {
+            view.reorder.move(dips(GET_Y_LPARAM(lp))-layout.cards.front().y,grabOffset,GetTickCount64());
             auto& rows=config.rows;
-            int from=view.drag,to=layout.dropDestination(from,view.slot);
-            if (from!=to && static_cast<size_t>(from)<rows.size() && static_cast<size_t>(to)<rows.size()) {
-                auto move=[&](int a,int b) {
-                    auto row=std::move(rows[a]); rows.erase(rows.begin()+a);
-                    rows.insert(rows.begin()+b,std::move(row));
-                };
-                move(from,to); if (!save()) move(to,from);
+            int from=view.reorder.lifted(),to=view.reorder.target();
+            bool commit=true;
+            if (from!=to) {
+                Reorder::moveToSlot(rows,from,to);
+                commit=save();
+                if (!commit) Reorder::moveToSlot(rows,to,from);
             }
-        } else if (moved && pressed.action==Action::Surface) {
+            const auto now=GetTickCount64();
+            view.reorder.finish(commit,now);
+            animationFrame(now);
+        }
+        bool click=!moved && released.action==pressed.action && released.index==pressed.index;
+        releasePointer();
+        if (click) activate(released);
+        arrange();
+        if (savePosition) {
             RECT r{}; GetWindowRect(hwnd,&r);
             double scale=GetDpiForSystem()/96.0;
             config.left=r.left/scale; config.top=r.top/scale; save();
         }
-        bool click=!moved && released.action==pressed.action && released.index==pressed.index;
-        cancelDrag();
-        if (click) activate(released);
-        arrange();
     }
     LRESULT message(UINT msg,WPARAM wp,LPARAM lp) {
         if (taskbar && msg==taskbar) {tray=false; updateTray(true); return 0;}
@@ -385,6 +447,7 @@ class Gadget {
         case WM_TIMER:
             if (closing) return 0;
             if (wp==pollTimer) refresh(false);
+            else if (wp==reorderTimer && animating) animationFrame(GetTickCount64());
             else if (wp==spinTimer) {view.spin=std::fmod(view.spin+14.4f,360.0f); arrange();}
             else if (wp==clockTimer) {arrange(); updateTray();}
             return 0;
@@ -395,19 +458,34 @@ class Gadget {
             SetWindowPos(hwnd,nullptr,suggested->left,suggested->top,0,0,SWP_NOSIZE|SWP_NOZORDER|SWP_NOACTIVATE);
             arrange(); updateTray(); return 0;
         }
-        case WM_MOUSEWHEEL:
+        case WM_MOUSEWHEEL: {
             view.scroll=std::clamp(view.scroll-36.0f*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA,0.0f,layout.maxScroll);
-            arrange(); return 0;
+            arrange();
+            if (view.reorder.dragging()) {
+                POINT p{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)}; ScreenToClient(hwnd,&p);
+                moveRow(dips(p.y));
+            }
+            return 0;
+        }
         case WM_LBUTTONDOWN:
             clearTip();
             pressed=hit(lp); captured=true; moved=false;
-            GetCursorPos(&start); GetWindowRect(hwnd,&atPress); SetCapture(hwnd); return 0;
+            if (pressed.action==Action::Account && pressed.index>=0)
+                grabOffset=dips(GET_Y_LPARAM(lp))-layout.cards.at(pressed.index).y-view.reorder.offset(pressed.index);
+            start={GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+            ClientToScreen(hwnd,&start); GetWindowRect(hwnd,&atPress); SetCapture(hwnd); return 0;
         case WM_MOUSEMOVE: mouseMove(lp); return 0;
         case WM_MOUSEHOVER: hover(lp); return 0;
-        case WM_MOUSELEAVE: clearTip(); return 0;
+        case WM_MOUSELEAVE:
+            clearTip(); view.hovered=false;
+            if (view.face==Face::Gadget && config.skin==Skin::Radial) arrange();
+            return 0;
         case WM_LBUTTONUP: mouseUp(lp); return 0;
         case WM_LBUTTONDBLCLK:
-            if (hit(lp).action==Action::Surface && view.face!=Face::Settings) activate({Action::Collapse,-1,{}});
+            if (movable(hit(lp).action) && view.face==Face::Gadget) {
+                if (config.skin==Skin::Radial) refresh(true);
+                else activate({Action::Collapse,-1,{}});
+            }
             return 0;
         case WM_CAPTURECHANGED: if (captured) {cancelDrag(); arrange();} return 0;
         case WM_KEYDOWN:
@@ -446,7 +524,6 @@ public:
         config(loadConfig(options.config)) {
         firstLaunch=!fs::exists(options.config);
         loadCache(cache,config);
-        view.face=config.collapsed?Face::Compact:Face::Expanded;
     }
     int show(HINSTANCE module) {
         INITCOMMONCONTROLSEX controls{sizeof(controls),ICC_WIN95_CLASSES}; InitCommonControlsEx(&controls);
@@ -523,7 +600,7 @@ int renderPreviews(const fs::path& directory) {
             {{Provider::Codex,{}}, {{{"5h",14,now+17280},{"Week",34,now+597600}},
                 "Pro","alex@example.com","",2,{now+86400*7,now+86400*14},now}},
             {{Provider::Claude,{}}, {{{"5h",62,now+7980},{"Week",18,now+363600}},
-                "Max 5×","studio@work.dev","",-1,{},now}},
+                "Max 5×","studio@example.com","",-1,{},now}},
             {{Provider::Antigravity,{}}, {{{"Gemini 5h",8,now+10980},{"Gemini Week",26,now+532800},
                 {"Claude/GPT 5h",83,now+3120},{"Claude/GPT Week",59,now+342000}},
                 "Ultra","orbit@example.com","",-1,{},now}}
@@ -531,19 +608,46 @@ int renderPreviews(const fs::path& directory) {
         for (bool light : {false,true}) {
             view.light = light;
             const std::wstring prefix = light ? L"light-" : L"dark-";
-            for (auto face : {Face::Expanded,Face::Compact,Face::Settings}) {
-                view.face = face;
-                auto name = prefix + (face == Face::Expanded ? L"expanded.png" : face == Face::Compact ? L"compact.png" : L"settings.png");
-                auto layout = makeLayout(config,view);
-                savePreviewPng(renderer,layout,directory/name,face == Face::Compact ? 18.0f : 16.0f);
+            view.face=Face::Gadget;
+            for (auto skin : {Skin::Card,Skin::Radial,Skin::Pill}) {
+                config.setSkin(skin);
+                auto name = prefix + (skin==Skin::Card ? L"card.png" : skin==Skin::Radial ? L"radial.png" : L"pill.png");
+                savePreviewPng(renderer,makeLayout(config,view),directory/name);
             }
+            config.setSkin(Skin::Card);
+            config.theme=light?"light":"dark";
+            view.face=Face::Settings;
+            savePreviewPng(renderer,makeLayout(config,view),directory/(prefix+L"settings.png"));
         }
-        savePreviewPng(renderer,iconSheet(),directory/L"icon-b1-sheet.png",16);
+        savePreviewPng(renderer,iconSheet(),directory/L"icon-b1-sheet.png");
         return 0;
     } catch (...) { return 1; }
 }
 }
 
 int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
-    return runWindow<Gadget>(instance,L"Local\\QuotaGadget.Desktop",renderPreviews,true);
+    int argc=0;
+    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
+    if (!argv) return 1;
+    Options options;
+    try { options=arguments(argc,argv); }
+    catch (...) { LocalFree(argv); return 2; }
+    LocalFree(argv);
+    if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
+    int result=1;
+    const bool interactive=!options.isolated && options.previews.empty();
+    try {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        if (!options.previews.empty()) result=renderPreviews(options.previews);
+        else {
+            WinHandle mutex(options.isolated ? nullptr : CreateMutexW(nullptr,FALSE,L"Local\\QuotaGadget.Desktop"));
+            if (!options.isolated && (!mutex.value || GetLastError()==ERROR_ALREADY_EXISTS)) result=mutex.value?0:1;
+            else { Gadget app(std::move(options)); result=app.show(instance); }
+        }
+    } catch (...) {
+        if (interactive)
+            MessageBoxW(nullptr,L"Could not load gadget settings. Check accounts.json and reopen the gadget.",L"QuotaGadget",MB_OK|MB_ICONERROR);
+    }
+    CoUninitialize();
+    return result;
 }

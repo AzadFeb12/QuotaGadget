@@ -466,50 +466,12 @@ std::string localEmail(const Account& a, const fs::path& home) {
 }
 bool provider::hasDefaultLogin(const Account& a) {
     try {
+        if (a.provider==Provider::Antigravity) {
+            for (const auto& path : hubs()) if (liveHub(path).kind==Json::Object) return true;
+            return false;
+        }
         if (!(a == Account{a.provider,defaultProfile(a.provider)})) return false;
         return fs::is_regular_file(a.profile/credential(a.provider)) ||
                (a.provider == Provider::Claude && !histories().empty());
     } catch (const std::exception&) { return false; }
-}
-bool hasDesktopProvider(Provider p) {
-    try {
-        if (p==Provider::Codex) {
-            auto path=defaultProfile(p)/L"auth.json";
-            return safePath(path) && fs::is_regular_file(path);
-        }
-        if (p==Provider::Antigravity) {
-            for (const auto& path : hubs()) if (liveHub(path).kind==Json::Object) return true;
-        }
-    } catch (const std::exception&) {}
-    return false;
-}
-Quota provider::fetchDesktopCodex(std::stop_token stop,OAuthRequest send) {
-    if (stop.stop_requested()) return failed("Refresh cancelled");
-    try {
-        const auto path=defaultProfile(Provider::Codex)/L"auth.json";
-        if (!safePath(path) || !fs::is_regular_file(path)) return failed("Open Codex to sign in");
-        const auto auth=parseFileBytes(readFile(path));
-        if (auth.kind!=Json::Object) return failed("Offline");
-        const auto headers=codexHeaders(auth);
-        if (headers.empty()) return failed("Open Codex to sign in");
-        auto response=codexRequest(headers,stop,send);
-        if (stop.stop_requested()) return failed("Refresh cancelled");
-        if (response.status==401) return failed("Open Codex to refresh");
-        if (response.status==429) return failed("Rate limited");
-        if (response.status<200 || response.status>=300 || response.data.kind!=Json::Object) return failed("Offline");
-        return parseUsage(Provider::Codex,response.data);
-    } catch (const std::exception&) { return failed("Offline"); }
-}
-Quota fetchDesktopQuota(Provider p,std::stop_token stop) {
-    if (stop.stop_requested()) return failed("Refresh cancelled");
-    Quota q;
-    if (p==Provider::Codex) q=provider::fetchDesktopCodex(stop,provider::httpsRequest);
-    else if (p==Provider::Antigravity) {
-        auto reply=provider::daemonQuota(stop);
-        if (stop.stop_requested()) return failed("Refresh cancelled");
-        if (!reply) return failed("Open Antigravity");
-        q=std::move(*reply);
-    } else return failed("Quota unavailable");
-    if (q.error.empty()) q.fetched=nowSeconds();
-    return q;
 }

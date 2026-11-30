@@ -5,6 +5,7 @@
 #include <cstdint>
 namespace fs = std::filesystem;
 enum class Provider { Codex, Claude, Antigravity };
+enum class Skin { Card, Radial, Pill };
 struct Account {
     Provider provider{};
     fs::path profile;
@@ -22,9 +23,14 @@ struct Row { Account account; Quota quota; };
 struct Config {
     std::vector<Row> rows;
     std::optional<double> left, top;
-    bool alwaysOnTop=true, startWithWindows=false, collapsed=false, hidden=false;
+    bool alwaysOnTop=true, startWithWindows=false, hidden=false;
+    Skin skin=Skin::Card, lastExpandedSkin=Skin::Card;
     std::string theme="auto";
     Json original=Json::object();
+    void setSkin(Skin value) {
+        skin=value;
+        if (value!=Skin::Pill) lastExpandedSkin=value;
+    }
     bool lightTheme(bool appsUseLightTheme) const {
         return theme=="light" || (theme=="auto" && appsUseLightTheme);
     }
@@ -43,9 +49,6 @@ std::string readFile(const fs::path&);
 void writeAtomic(const fs::path&, std::string_view);
 Config loadConfig(const fs::path&);
 void saveConfig(const fs::path&,Config&);
-void saveMinimalPosition(const fs::path&,double left,double top);
-void saveMinimalHidden(const fs::path&,bool hidden);
 void loadCache(const fs::path&,Config&);
-std::vector<Row> loadDesktopCache(const fs::path&);
 void saveCache(const fs::path&,const Config&);
 bool stale(const Quota&,int64_t now);

@@ -50,13 +50,15 @@ inline Options arguments(int argc,wchar_t* argv[]) {
     return o;
 }
 
-inline void applyAcrylic(HWND hwnd,bool light) {
+inline void applyWindowChrome(HWND hwnd,bool light) {
     BOOL dark=!light;
-    DWORD corner=DWMWCP_ROUND,backdrop=DWMSBT_TRANSIENTWINDOW;
+    DWORD ncrp=DWMNCRP_DISABLED,corner=DWMWCP_DONOTROUND,backdrop=DWMSBT_NONE;
+    COLORREF border=DWMWA_COLOR_NONE;
     DwmSetWindowAttribute(hwnd,DWMWA_USE_IMMERSIVE_DARK_MODE,&dark,sizeof(dark));
+    DwmSetWindowAttribute(hwnd,DWMWA_NCRENDERING_POLICY,&ncrp,sizeof(ncrp));
     DwmSetWindowAttribute(hwnd,DWMWA_WINDOW_CORNER_PREFERENCE,&corner,sizeof(corner));
+    DwmSetWindowAttribute(hwnd,DWMWA_BORDER_COLOR,&border,sizeof(border));
     DwmSetWindowAttribute(hwnd,DWMWA_SYSTEMBACKDROP_TYPE,&backdrop,sizeof(backdrop));
-    MARGINS glass{-1,-1,-1,-1}; DwmExtendFrameIntoClientArea(hwnd,&glass);
 }
 
 inline bool updateTrayIcon(HWND hwnd,UINT dpi,UINT message,bool lightTray,const wchar_t* tip,bool install) {
@@ -80,33 +82,4 @@ inline int windowMessageLoop() {
     MSG msg{}; BOOL status;
     while ((status=GetMessageW(&msg,nullptr,0,0))>0) { TranslateMessage(&msg); DispatchMessageW(&msg); }
     return status<0?1:0;
-}
-
-template<class T> int runWindow(HINSTANCE instance,const wchar_t* mutexName,
-                                int (*renderPreviews)(const fs::path&),bool allowStartup) {
-    int argc=0;
-    auto argv=CommandLineToArgvW(GetCommandLineW(),&argc);
-    if (!argv) return 1;
-    Options options;
-    try { options=arguments(argc,argv); }
-    catch (...) { LocalFree(argv); return 2; }
-    LocalFree(argv);
-    if (options.startup && !allowStartup) return 2;
-    if (FAILED(CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED))) return 1;
-    int result=1;
-    const bool interactive=!options.isolated && options.previews.empty();
-    try {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        if (!options.previews.empty()) result=renderPreviews(options.previews);
-        else {
-            WinHandle mutex(options.isolated ? nullptr : CreateMutexW(nullptr,FALSE,mutexName));
-            if (!options.isolated && (!mutex.value || GetLastError()==ERROR_ALREADY_EXISTS)) result=mutex.value?0:1;
-            else { T app(std::move(options)); result=app.show(instance); }
-        }
-    } catch (...) {
-        if (interactive)
-            MessageBoxW(nullptr,L"Could not load gadget settings. Check accounts.json and reopen the gadget.",L"QuotaGadget",MB_OK|MB_ICONERROR);
-    }
-    CoUninitialize();
-    return result;
 }
