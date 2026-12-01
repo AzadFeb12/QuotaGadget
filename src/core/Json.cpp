@@ -31,6 +31,12 @@ struct NumericLocale {
     }
 };
 const NumericLocale numericLocale;
+#elif defined(__APPLE__)
+struct NumericLocale {
+    locale_t value = newlocale(LC_NUMERIC_MASK, "C", nullptr);
+    ~NumericLocale() { if (value) freelocale(value); }
+};
+const NumericLocale numericLocale;
 #endif
 [[noreturn]] void invalid() {
     fail("Invalid JSON");
@@ -117,7 +123,8 @@ Json Json::num(double n) {
     if (count < 0) invalid();
     j.value.assign(digits, static_cast<size_t>(count));
 #elif defined(__APPLE__)
-    const int count = snprintf_l(digits, sizeof(digits), nullptr, "%.17g", n);
+    if (!numericLocale.value) invalid();
+    const int count = snprintf_l(digits, sizeof(digits), numericLocale.value, "%.17g", n);
     if (count < 0 || static_cast<size_t>(count) >= sizeof(digits)) invalid();
     j.value.assign(digits, static_cast<size_t>(count));
 #else
@@ -204,9 +211,10 @@ double Json::number(double fallback) const {
     if (value.empty() || end != value.c_str() + value.size() || !std::isfinite(n) || (n == 0 && errno == ERANGE))
         return fallback;
 #elif defined(__APPLE__)
+    if (!numericLocale.value) return fallback;
     char* end = nullptr;
     errno = 0;
-    const double n = strtod_l(value.c_str(), &end, nullptr);
+    const double n = strtod_l(value.c_str(), &end, numericLocale.value);
     if (end == value.c_str() || end != value.c_str() + value.size() || !std::isfinite(n) || (n == 0 && errno == ERANGE))
         return fallback;
 #else

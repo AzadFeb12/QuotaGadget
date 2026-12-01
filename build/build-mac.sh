@@ -20,7 +20,7 @@ frameworks=(-framework AppKit -framework CoreGraphics -framework CoreText -frame
             -framework ImageIO -framework Security -framework ServiceManagement)
 shared=(src/core/*.cpp src/providers/*.cpp src/platform/{FileSystem,ProcessDetection}.cpp
         src/ui/{Theme,LayoutBuilder,GadgetLayout,SettingsLayout,GadgetPresentation,HoverBarWindow,TooltipWindow,WorkerQueue}.cpp
-        src/mac/{PlatformMac,ProcessMac,HttpMac,ProvidersMac,RendererMac}.mm)
+        src/mac/{PlatformMac,ProcessMac,HttpMac,ProvidersMac,RendererMac,MainMac,TasksMac}.mm)
 tests=(tests/{Tests,ReorderTests,ProviderParserTests,LayoutTests,RadialLayoutTests,RefactorTests,CliUpdaterTests}.cpp
        src/mac/{TestsMac,PlatformTests,ProviderTestsMac,PreviewMac}.mm)
 
@@ -48,7 +48,7 @@ for arch in arm64 x86_64; do
             done
         fi
     fi
-    xcrun clang++ "${flags[@]}" -arch "$arch" src/mac/{MainMac,TasksMac}.mm "${objects[@]}" "${frameworks[@]}" -o "$out/QuotaGadget"
+    xcrun clang++ "${flags[@]}" -arch "$arch" src/mac/main.mm "${objects[@]}" "${frameworks[@]}" -o "$out/QuotaGadget"
 done
 lipo -create "$obj/arm64/QuotaGadget" "$obj/x86_64/QuotaGadget" -output "$exe"
 lipo -verify_arch arm64 x86_64 "$exe"

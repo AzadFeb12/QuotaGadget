@@ -136,28 +136,29 @@ bool nodeInUse(pid_t pid, ProviderKind provider) {
     int maximum[]{CTL_KERN, KERN_ARGMAX};
     if (sysctl(maximum, 2, &argsMax, &size, nullptr, 0) || argsMax <= 0) return true;
     std::vector<char> bytes(static_cast<size_t>(argsMax));
+    // Darwin supplies a process image. Inspect only its Node executable and script, and clear the buffer.
+    struct Clear {
+        std::vector<char>& bytes;
+        ~Clear() { std::fill_n(static_cast<volatile char*>(bytes.data()), bytes.size(), 0); }
+    } clear{bytes};
     size = bytes.size();
     int key[]{CTL_KERN, KERN_PROCARGS2, pid};
     if (sysctl(key, 3, bytes.data(), &size, nullptr, 0)) return errno != ESRCH;
     if (size < sizeof(int)) return true;
     int argc{};
     memcpy(&argc, bytes.data(), sizeof(argc));
+    if (argc < 2) return false;
     size_t pos = sizeof(argc);
     while (pos < size && bytes[pos]) ++pos; // Kernel's executable path, followed by alignment padding.
     while (pos < size && !bytes[pos]) ++pos;
-    for (int arg = 0; arg < argc && pos < size; ++arg) {
-        const auto n = strnlen(bytes.data() + pos, size - pos);
-        const std::string_view value(bytes.data() + pos, n);
-        if (provider == ProviderKind::Codex) {
-            try {
-                if (matchesCodexNode(utf8ToWide(value))) return true;
-            } catch (const std::exception&) { return true; }
-        } else if (provider == ProviderKind::Claude &&
-                   (value.find("@anthropic-ai/claude-code/") != value.npos || value.ends_with("/claude"))) return true;
-        else if (provider == ProviderKind::Antigravity && value.ends_with("/agy")) return true;
-        pos += n + 1;
-    }
-    return false;
+    while (pos < size && bytes[pos]) ++pos; // argv[0] is the Node interpreter.
+    if (pos >= size || ++pos >= size) return false;
+    const std::string_view script(bytes.data() + pos, strnlen(bytes.data() + pos, size - pos));
+    if (script.empty() || script.starts_with('-')) return false;
+    if (provider == ProviderKind::Codex) return matchesCodexNode(utf8ToWide(script));
+    if (provider == ProviderKind::Claude)
+        return script.find("@anthropic-ai/claude-code/") != script.npos || script.ends_with("/claude");
+    return script.ends_with("/agy");
 }
 } // namespace
 
@@ -252,9 +253,17 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
 }
 
 bool matchesProcess(ProviderKind provider, std::wstring_view image) {
-    if (provider == ProviderKind::Claude) return image == L"claude";
-    if (provider == ProviderKind::Antigravity) return image == L"agy";
-    return image == L"codex" || image == L"codex-aarch64-apple-darwin" || image == L"codex-x86_64-apple-darwin";
+    const auto name = fileName(image);
+    if (provider == ProviderKind::Claude) {
+        if (name == L"claude") return true;
+        if (!image.starts_with(L'/') || name.empty() || name.front() < L'0' || name.front() > L'9') return false;
+        const auto home = environment(L"HOME");
+        if (!home.starts_with(L'/')) return false;
+        return equalPath(parentPath(image), joinPath(home, L".local/share/claude/versions")) ||
+               equalPath(image, joinPath(home, L".local/bin/claude"));
+    }
+    if (provider == ProviderKind::Antigravity) return name == L"agy";
+    return name == L"codex" || name == L"codex-aarch64-apple-darwin" || name == L"codex-x86_64-apple-darwin";
 }
 bool isProviderCliInUse(ProviderKind provider) {
     const auto count = proc_listallpids(nullptr, 0);
@@ -270,7 +279,7 @@ bool isProviderCliInUse(ProviderKind provider) {
         const std::string_view path(image);
         const auto name = path.substr(path.find_last_of('/') + 1);
         if (name == "node" && nodeInUse(pid, provider)) return true;
-        if (matchesProcess(provider, utf8ToWide(name))) return true;
+        if (matchesProcess(provider, utf8ToWide(path))) return true;
     }
     return false;
 }

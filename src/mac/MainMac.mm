@@ -2,7 +2,6 @@
 #include "platform/System.h"
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
 
 using namespace qg;
 
@@ -181,7 +180,7 @@ void hideChild(NSPanel* p) {
         statusItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         NSStatusBarButton* button = statusItem.button;
         button.image = [NSImage imageWithSystemSymbolName:@"gauge.medium" accessibilityDescription:@"QuotaGadget"];
-        button.image.template = YES;
+        [button.image setTemplate:YES];
         button.target = self;
         button.action = @selector(statusClick:);
         [button sendActionOn:NSEventMaskLeftMouseUp | NSEventMaskRightMouseUp];
@@ -229,7 +228,8 @@ void hideChild(NSPanel* p) {
     auto appearance = [NSApp.effectiveAppearance bestMatchFromAppearancesWithNames:
         @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
     state.light = config.lightTheme([appearance isEqualToString:NSAppearanceNameAqua]);
-    popover.appearance = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    NSAppearance* appearanceForTheme = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
+    if (popover.appearance != appearanceForTheme) popover.appearance = appearanceForTheme;
     layout = makeLayout(config, state);
     state.scroll = layout.scroll;
     const NSSize size = NSMakeSize(layout.width, layout.height);
@@ -398,30 +398,3 @@ void hideChild(NSPanel* p) {
     return jobs.empty() ? NSTerminateNow : NSTerminateLater;
 }
 @end
-
-int main(int argc, char** argv) {
-    @autoreleasepool {
-        try {
-            [NSApplication sharedApplication];
-            __attribute__((objc_precise_lifetime)) MacApp* app = [MacApp new];
-            std::vector<std::wstring> args;
-            std::vector<wchar_t*> pointers;
-            for (int i = 0; i < argc; ++i) args.push_back(utf8ToWide(argv[i]));
-            for (auto& arg : args) pointers.push_back(arg.data());
-            app->options = parseAppOptions(argc, pointers.data());
-            app->home = parentPath(app->options.config);
-            app->cache = joinPath(app->home, L"cache.json");
-            app->config = loadConfigFile(app->options.config);
-            loadCacheFile(app->cache, app->config);
-            app->schedule.emplace(nowEpochSeconds(), app->config.lastCliUpdateUtc,
-                                  app->config.cliUpdateRetryUtc, app->config.cliUpdateRetryMask);
-            [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
-            NSApp.delegate = app;
-            [NSApp run];
-            return 0;
-        } catch (const std::exception&) {
-            std::fputs("Unable to open QuotaGadget. Check the arguments and settings directory.\n", stderr);
-            return 1;
-        }
-    }
-}

@@ -112,10 +112,11 @@ std::wstring provider::findDesktopClaude() {
         visitDirectory(dir, [&](const DirectoryEntry& entry) {
             if (entry.reparsePoint) return;
             const auto path = joinPath(dir, entry.name);
-            if (entry.directory && depth < 4) self(self, path, depth + 1);
 #ifdef __APPLE__
+            if (entry.directory) self(self, path, depth + 1);
             if (!entry.directory && entry.name == L"claude" && entry.modified >= latest && mac::isExecutable(path)) {
 #else
+            if (entry.directory && depth < 4) self(self, path, depth + 1);
             if (!entry.directory && equalPath(entry.name, L"claude.exe") && entry.modified >= latest) {
 #endif
                 latest = entry.modified;

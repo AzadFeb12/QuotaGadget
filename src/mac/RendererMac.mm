@@ -257,7 +257,7 @@ void drawLayout(CGContextRef context, const Layout& layout) {
 }
 
 Layout makeMacHoverBarLayout(bool light, bool compact, float spin, Action hovered) {
-    auto bar = makeHoverBarLayout(light, false, spin, hovered);
+    auto bar = makeHoverBarLayout(light, true, spin, hovered);
     if (compact) {
         for (auto& item : bar.items) if (item.mark == Mark::Collapse) item.mark = Mark::Expand;
         for (auto& region : bar.regions) if (region.hit.action == Action::ToggleCompact) region.hit.tip = L"Expand";

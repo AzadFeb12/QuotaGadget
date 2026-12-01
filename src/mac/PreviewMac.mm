@@ -30,8 +30,10 @@ void drawPreviewSurface(CGContextRef context, const Layout& layout) {
     drawLayout(context, layout);
 }
 
-void save(const std::filesystem::path& file, const Layout& base, const Layout* overlay = nullptr, CGPoint offset = {}) {
+void save(const std::filesystem::path& file, const Layout& base, const Layout* overlay = nullptr, CGPoint offset = {},
+          const Layout* controls = nullptr) {
     auto frame = CGRectMake(0, 0, base.width, base.height);
+    if (controls) frame.size.height += controls->height;
     if (overlay) frame = CGRectUnion(frame, CGRectMake(offset.x, offset.y, overlay->width, overlay->height));
     constexpr CGFloat scale = 2;
     const auto w = static_cast<size_t>(std::ceil(frame.size.width * scale));
@@ -44,6 +46,12 @@ void save(const std::filesystem::path& file, const Layout& base, const Layout* o
     CGContextScaleCTM(context, scale, -scale);
     CGContextTranslateCTM(context, -frame.origin.x, -frame.origin.y);
     drawPreviewSurface(context, base);
+    if (controls) {
+        CGContextSaveGState(context);
+        CGContextTranslateCTM(context, base.width - controls->width, base.height);
+        drawPreviewSurface(context, *controls);
+        CGContextRestoreGState(context);
+    }
     if (overlay) {
         CGContextTranslateCTM(context, offset.x, offset.y);
         drawPreviewSurface(context, *overlay);
@@ -138,15 +146,18 @@ int renderMacPreviews(const char* directory) {
                     save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
                     view.hoveredRow = 1;
                     const auto hovered = makeLayout(config, view);
-                    if (!compact) {
-                        auto bar = makeMacHoverBarLayout(light, false, 0);
-                        save(dir / (prefix + "radial-hover.png"), hovered, &bar, {hovered.width - bar.width, -bar.height});
-                    }
+                    auto bar = makeMacHoverBarLayout(light, compact, 0);
+                    if (!compact) save(dir / (prefix + "radial-hover.png"), hovered, nullptr, {}, &bar);
                     const auto tip = makeMacTooltipLayout(formatAccountTooltip(config.rows[1], view.now), light, 1000, 800);
                     const auto owner = CGRectMake(compact ? 100 : 700, 500, hovered.width, hovered.height);
-                    const auto anchor = macTooltipOrigin(owner, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
+                    auto anchorRect = owner;
+                    if (compact) {
+                        anchorRect.origin.y -= bar.height;
+                        anchorRect.size.height += bar.height;
+                    }
+                    const auto anchor = macTooltipOrigin(anchorRect, CGRectMake(0, 0, 1000, 800), CGSizeMake(tip.width, tip.height), compact);
                     const CGPoint offset{anchor.x - CGRectGetMinX(owner), CGRectGetMaxY(owner) - anchor.y - tip.height};
-                    save(dir / (prefix + (compact ? "tooltip-compact.png" : "tooltip-normal.png")), hovered, &tip, offset);
+                    save(dir / (prefix + (compact ? "tooltip-compact.png" : "tooltip-normal.png")), hovered, &tip, offset, &bar);
                 }
                 view.hoveredRow = -1;
                 view.face = Face::Settings;

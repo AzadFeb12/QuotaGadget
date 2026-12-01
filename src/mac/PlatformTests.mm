@@ -126,6 +126,14 @@ printf '%s\n' '{"id":2,"result":{"answer":42}}'
                 matchesProcess(ProviderKind::Claude, L"claude") && matchesProcess(ProviderKind::Antigravity, L"agy") &&
                 !matchesProcess(ProviderKind::Codex, L"Codex") && !matchesProcess(ProviderKind::Claude, L"node"),
             "distinguish CLI images from desktop apps");
+    const auto installed = joinPath(f.root, L"native/versions/2.1.0");
+    const auto launcher = joinPath(f.root, L".local/bin/claude");
+    writeFileAtomic(installed, "fixture");
+    createDirectories(parentPath(launcher));
+    require(!symlink(wideToUtf8(installed).c_str(), wideToUtf8(launcher).c_str()), "link versioned Claude CLI");
+    require(matchesProcess(ProviderKind::Claude, installed) &&
+                !matchesProcess(ProviderKind::Claude, joinPath(f.root, L"another/versions/2.1.0")),
+            "recognize the installed Claude executable behind its launcher");
 }
 struct Socket {
     int fd;

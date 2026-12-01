@@ -68,7 +68,8 @@ std::wstring provider::findExecutableOnPath(const std::wstring& name) {
 }
 
 std::wstring provider::findProviderCli(ProviderKind p) {
-    const auto cli = findExecutableOnPath(p == ProviderKind::Codex ? L"codex" : p == ProviderKind::Claude ? L"claude" : L"agy");
+    const auto name = p == ProviderKind::Codex ? L"codex" : p == ProviderKind::Claude ? L"claude" : L"agy";
+    const auto cli = findExecutableOnPath(name);
     if (!cli.empty()) return cli;
     if (p == ProviderKind::Claude) {
         auto local = under(L"HOME", L".local/bin/claude");
@@ -79,7 +80,7 @@ std::wstring provider::findProviderCli(ProviderKind p) {
         if (mac::isExecutable(local)) return local;
     }
     const std::wstring bundled = p == ProviderKind::Codex ? L"/Applications/Codex.app/Contents/Resources/codex"
-                                    : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
+                                       : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
     return mac::isExecutable(bundled) ? bundled : std::wstring{};
 }
 
@@ -88,8 +89,7 @@ bool mac::desktopManaged(const std::wstring& cli) {
     if (!realpath(wideToUtf8(cli).c_str(), resolved)) return false;
     const auto path = utf8ToWide(resolved);
     auto claude = provider::under(L"HOME", L"Library/Application Support/Claude/claude-code");
-    return path.starts_with(L"/Applications/Codex.app/Contents/") ||
-           path.starts_with(L"/Applications/Antigravity.app/Contents/") ||
+    return path.find(L".app/Contents/") != path.npos ||
            (!claude.empty() && path.starts_with(claude + L'/'));
 }
 
