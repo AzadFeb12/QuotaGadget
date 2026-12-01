@@ -26,7 +26,8 @@ void checkPopoverControls() {
     app->options.config = joinPath(app->home, L"accounts.json");
     app->config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
     app->schedule.emplace(nowEpochSeconds(), 0);
-    [app applicationDidFinishLaunching:nil];
+    [app applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification
+                                                                    object:NSApp]];
     app->popover.animates = NO;
     auto button = app->statusItem.button;
     [button performClick:nil];
