@@ -42,6 +42,7 @@ void checkPopoverControls() {
     if (app->popover.behavior != NSPopoverBehaviorTransient) throw std::runtime_error("outside click dismissal");
     clickStatus();
     if (!app->popover.shown) throw std::runtime_error("status action did not present popover");
+    if (app->layout.glass) throw std::runtime_error("Normal popover draws a second glass background");
     auto surface = app->popover.contentViewController.view.subviews.firstObject;
     auto click = [&](NSPoint point, NSEventType type, NSInteger count) {
         return [NSEvent mouseEventWithType:type location:[surface convertPoint:point toView:nil] modifierFlags:0
@@ -51,6 +52,7 @@ void checkPopoverControls() {
     [surface mouseDown:click(NSMakePoint(25, 25), NSEventTypeLeftMouseDown, 2)];
     if (!app->model->config.compact || !loadConfigFile(app->model->options.config).compact)
         throw std::runtime_error("double click persists Compact mode");
+    if (app->layout.glass) throw std::runtime_error("Compact popover draws a second glass background");
     [app activate:{Action::Settings, -1, {}}];
     const NSPoint done = NSMakePoint(240, 24);
     [surface mouseDown:click(done, NSEventTypeLeftMouseDown, 1)];
@@ -78,6 +80,15 @@ void macPresentationTests() {
         if (!CGRectContainsRect(screen, placed) || CGRectIntersectsRect(placed, owner))
             throw std::runtime_error("tooltip screen placement");
     }
+    const auto quotaTip = makeMacTooltipLayout(L"Antigravity · Ultra Lite\ndemo@example.com\n"
+                                               L"Gemini 5h · 92% · in 2h01m (Dec 2 01:22)\n"
+                                               L"Gemini Wk · 98% · in 6d14h (Dec 8 14:04)\n"
+                                               L"Claude Wk · 61% · in 6d13h (Dec 8 12:21)", false, 800, 600);
+    if (quotaTip.items.size() != 5 ||
+        !std::all_of(quotaTip.items.begin() + 2, quotaTip.items.end(), [](const Item& item) {
+            return !item.wrap && item.rect.h == 18.0f;
+        }))
+        throw std::runtime_error("Antigravity quota tooltip lines must not wrap");
     checkPopoverControls();
 }
 }

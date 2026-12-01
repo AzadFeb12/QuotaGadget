@@ -13,6 +13,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <ctime>
 #include <stdexcept>
 
 namespace qg::test {
@@ -206,10 +207,16 @@ void widgetMenuAndTooltips() {
         return makeMacTooltipLayout(text, false, 1000, height);
     };
 #endif
+    const auto measure = [](const Item&, float, void*) { return TextExtent{250.25f, 24.0f}; };
+    const auto roomy = buildTooltipLayout(L"Quota tooltip", false, 1000, 200, measure, nullptr);
+    const auto narrow = buildTooltipLayout(L"Quota tooltip", false, 250, 200, measure, nullptr);
+    require(roomy.width == 273 && roomy.items.size() == 1 && !roomy.items.front().wrap &&
+                narrow.width == 250 && narrow.items.size() == 1 && narrow.items.front().wrap,
+            "Tooltip adds rounding headroom and still wraps at the work area width");
     const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
     const auto measured = makeTooltip(cjk, 200);
     require(measured.items.size() == 1 && measured.items.front().text == cjk && measured.items.front().wrap &&
-                measured.items.front().rect.h > 18 && measured.width <= 270,
+                measured.items.front().rect.h > 18 && measured.width <= 320,
             "CJK tooltip uses measured glyph width");
 
     require(makeTooltip(L"Refresh", 200).width < 100,
@@ -241,6 +248,27 @@ void widgetMenuAndTooltips() {
                 tip.find(L"1 saved reset") != tip.npos && tip.find(L"Cached quota") != tip.npos,
             "Compact tooltip includes identity, remaining percentages and reset information");
 
+    const auto localDecember = [](int day) {
+        std::tm date{};
+        date.tm_year = 126;
+        date.tm_mon = 11;
+        date.tm_mday = day;
+        date.tm_hour = 1;
+        date.tm_min = 22;
+        date.tm_isdst = -1;
+        return static_cast<int64_t>(std::mktime(&date));
+    };
+    const auto dec1 = localDecember(1), dec2 = localDecember(2);
+    AccountRow earlyDate{{ProviderKind::Codex, {}}, {}};
+    earlyDate.quota.fetchedEpoch = dec1;
+    earlyDate.quota.windows = {{"5h", 14, dec2}};
+    earlyDate.quota.savedResets = 1;
+    earlyDate.quota.resetExpiries = {dec2};
+    const auto earlyTip = formatAccountTooltip(earlyDate, dec1);
+    require(earlyTip.find(L"(Dec 2 01:22)") != earlyTip.npos && earlyTip.ends_with(L"exp. Dec 2") &&
+                earlyTip.find(L"  ") == earlyTip.npos,
+            "Single-digit reset dates and expiries have no padding spaces");
+
     AccountRow ag{{ProviderKind::Antigravity, {}}, {}};
     ag.quota.tier = "Ultra";
     ag.quota.fetchedEpoch = now;
@@ -256,7 +284,7 @@ void widgetMenuAndTooltips() {
     const auto secondary = formatAccountTooltip(config.rows[layout.hit(86, 20).index], now);
     require(secondary.starts_with(L"Antigravity · Ultra") &&
                 secondary.find(L"Claude 5h · 75%") < secondary.find(L"Claude Wk · 91% · due") &&
-                makeTooltip(secondary, 300).width <= 270,
+                makeTooltip(secondary, 300).width <= 320,
             "Legacy secondary pool uses consistent order and fits the tooltip");
     const auto tray = formatTraySummary({ag}, now);
     require(tray.find(L"Claude 5h 75%") < tray.find(L"Claude Wk 91%") && tray.find(L"Claude/GPT") == tray.npos,

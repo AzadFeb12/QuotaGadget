@@ -48,7 +48,9 @@ NSAttributedString* attributed(const Item& item) {
     NSFont* font = item.mono ? [NSFont monospacedSystemFontOfSize:item.size weight:weight]
                              : [NSFont monospacedDigitSystemFontOfSize:item.size weight:weight];
     NSMutableParagraphStyle* paragraph = [[NSMutableParagraphStyle alloc] init];
-    paragraph.lineBreakMode = item.wrap ? NSLineBreakByCharWrapping : NSLineBreakByClipping;
+    paragraph.lineBreakMode = !item.wrap ? NSLineBreakByClipping
+                            : item.text.find(L' ') != std::wstring::npos ? NSLineBreakByWordWrapping
+                            : NSLineBreakByCharWrapping;
     paragraph.alignment = item.align == Align::Center ? NSTextAlignmentCenter
                          : item.align == Align::Right ? NSTextAlignmentRight : NSTextAlignmentLeft;
     return [[NSAttributedString alloc] initWithString:text ?: @""

@@ -228,6 +228,7 @@ void hideChild(NSPanel* p) {
     NSAppearance* appearanceForTheme = [NSAppearance appearanceNamed:state.light ? NSAppearanceNameAqua : NSAppearanceNameDarkAqua];
     if (popover.appearance != appearanceForTheme) popover.appearance = appearanceForTheme;
     layout = makeLayout(config, state);
+    if (popover) layout.glass = false;  // AppKit already draws the popover background.
     state.scroll = layout.scroll;
     const NSSize size = NSMakeSize(layout.width, layout.height);
     if (!NSEqualSizes(size, card.frame.size)) {
@@ -256,11 +257,12 @@ void hideChild(NSPanel* p) {
     if (state.hoveredRow != hovered) {
         state.hoveredRow = hovered;
         layout = makeLayout(config, state);
+        if (popover) layout.glass = false;
         card.needsDisplay = YES;
     }
     const NSRect owner = [card.window convertRectToScreen:[card convertRect:card.bounds toView:nil]];
     const NSRect work = card.window.screen.visibleFrame;
-    if (state.face == Face::Gadget && (inside || inBar)) {
+    if (state.face == Face::Gadget && !config.compact && (inside || inBar)) {
         const NSPoint p = [bar convertPoint:[barPanel convertPointFromScreen:mouse] fromView:nil];
         auto action = inBar ? toolbar.hit(p.x, p.y).action : Action::Surface;
         toolbar = makeHoverBarLayout(state.light, true, config.compact, state.spin, action);
@@ -276,9 +278,7 @@ void hideChild(NSPanel* p) {
         detail = makeMacTooltipLayout(formatAccountTooltip(config.rows[hovered], state.now), state.light,
                                       NSWidth(work), NSHeight(work));
         const auto size = CGSizeMake(detail.width, detail.height);
-        // Keep the Compact tooltip clear of the attached control strip.
-        const NSRect anchor = config.compact && barPanel.visible ? NSUnionRect(owner, barPanel.frame) : owner;
-        const auto origin = macTooltipOrigin(anchor, work, size, config.compact);
+        const auto origin = macTooltipOrigin(owner, work, size, config.compact);
         [tooltip setFrame:{origin, size} display:YES];
         if (!tooltip.parentWindow) [card.window addChildWindow:tooltip ordered:NSWindowAbove];
         [tooltip orderFront:nil];

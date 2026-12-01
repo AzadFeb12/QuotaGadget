@@ -39,6 +39,14 @@ std::wstring timeText(const std::tm& time, const wchar_t* format) {
     if (time.tm_mday) std::wcsftime(buffer, std::size(buffer), format, &time);
     return buffer;
 }
+std::wstring dateText(const std::tm& time) {
+    auto date = timeText(time, L"%b");
+    if (!date.empty()) {
+        date += L' ';
+        appendNumber(date, time.tm_mday);
+    }
+    return date;
+}
 std::wstring percent(const QuotaWindow& window) {
     auto label = wideNumber(remainingPercent(window));
     label += L'%';
@@ -266,13 +274,16 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
         tip += countdown;
         const auto reset = localTime(window.resetEpoch);
         const bool sameDay = reset.tm_year == today.tm_year && reset.tm_yday == today.tm_yday;
-#ifdef _WIN32
-        const auto stamp = timeText(reset, sameDay ? L"%H:%M" : L"%b %#d %H:%M");
-#else
-        const auto stamp = timeText(reset, sameDay ? L"%H:%M" : L"%b %e %H:%M");
-#endif
+        const auto stamp = timeText(reset, L"%H:%M");
         if (!stamp.empty()) {
             tip += L" (";
+            if (!sameDay) {
+                const auto date = dateText(reset);
+                if (!date.empty()) {
+                    tip += date;
+                    tip += L' ';
+                }
+            }
             tip += stamp;
             tip += L')';
         }
@@ -283,11 +294,7 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
         tip += quota.savedResets == 1 ? L" saved reset" : L" saved resets";
         const wchar_t* separator = L" · exp. ";
         for (const auto expiry : quota.resetExpiries) {
-#ifdef _WIN32
-            const auto date = timeText(localTime(expiry), L"%b %#d");
-#else
-            const auto date = timeText(localTime(expiry), L"%b %e");
-#endif
+            const auto date = dateText(localTime(expiry));
             if (date.empty()) continue;
             tip += separator;
             tip += date;
