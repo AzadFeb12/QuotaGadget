@@ -30,10 +30,20 @@ void checkPopoverControls() {
                                                                     object:NSApp]];
     app->popover.animates = NO;
     auto button = app->statusItem.button;
-    [button performClick:nil];
-    if (!app->popover.shown || app->layout.width != 156 || !button.image.isTemplate ||
-        app->popover.behavior != NSPopoverBehaviorTransient)
-        throw std::runtime_error("status button opens the anchored Normal face");
+    auto settle = [] {
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]];
+    };
+    settle();
+    auto clickStatus = [&] {
+        if (![NSApp sendAction:button.action to:button.target from:button])
+            throw std::runtime_error("status button has no action target");
+        settle();
+    };
+    if (!button.image.isTemplate) throw std::runtime_error("menu bar lacks a template image");
+    if (app->layout.width != 156) throw std::runtime_error("Normal face width");
+    if (app->popover.behavior != NSPopoverBehaviorTransient) throw std::runtime_error("outside click dismissal");
+    clickStatus();
+    if (!app->popover.shown) throw std::runtime_error("status action did not present popover");
     auto surface = app->popover.contentViewController.view.subviews.firstObject;
     auto click = [&](NSPoint point, NSEventType type, NSInteger count) {
         return [NSEvent mouseEventWithType:type location:[surface convertPoint:point toView:nil] modifierFlags:0
@@ -49,7 +59,7 @@ void checkPopoverControls() {
     [surface mouseUp:click(done, NSEventTypeLeftMouseUp, 1)];
     if (app->state.face != Face::Gadget || !app->jobs.empty())
         throw std::runtime_error("Settings Done hit target and isolated work suppression");
-    [button performClick:nil];
+    clickStatus();
     if (app->popover.shown) throw std::runtime_error("second status click closes the popover");
 }
 }
