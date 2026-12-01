@@ -4,7 +4,8 @@ namespace qg {
 
 namespace {
 struct SettingsBuilder : Builder {
-    using Builder::Builder;
+    const AppConfig& cfg;
+    SettingsBuilder(const AppConfig& config, const View& view) : Builder(view), cfg(config) {}
     void section(float y, const wchar_t* label) { text({16, y, 244, 22}, label, 13, Ink::Primary, true); }
     void accountRow(int i, bool lifted) {
         const auto& row = cfg.rows[static_cast<size_t>(i)];

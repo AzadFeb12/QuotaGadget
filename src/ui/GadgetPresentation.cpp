@@ -16,28 +16,11 @@ float GadgetWindow::dips(int px) const {
 Hit GadgetWindow::hit(LPARAM lp) const {
     return layout.hit(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)));
 }
-void GadgetWindow::updateHoverRegion(int width, int height, int cardHeight) {
-    if (layout.hoverRect.w == 0) {
-        SetWindowRgn(hwnd, nullptr, FALSE);
-        return;
-    }
-    // HTTRANSPARENT alone only routes hit tests to other windows on this thread.
-    const auto bandTop = hoverOffsetPx ? 0 : cardHeight;
-    const auto bandBottom = hoverOffsetPx ? hoverOffsetPx : height;
-    const auto card = CreateRectRgn(0, hoverOffsetPx, width, hoverOffsetPx + cardHeight);
-    const auto band = CreateRectRgn(pixels(layout.hoverRect.x), bandTop, width, bandBottom);
-    if (card && band && CombineRgn(card, card, band, RGN_OR) != ERROR && SetWindowRgn(hwnd, card, FALSE)) {
-        DeleteObject(band);
-        return;
-    }
-    if (card) DeleteObject(card);
-    if (band) DeleteObject(band);
-}
 void GadgetWindow::arrange(bool transition) {
     if (!hwnd || closing) return;
+    if (!showsHoverControls()) hideHoverBar();
     RECT r{};
     GetWindowRect(hwnd, &r);
-    const int cardTop = r.top + hoverOffsetPx;
     MONITORINFO info{sizeof(info), {}, {}, 0};
     bool monitor = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) != FALSE;
     if (monitor) {
@@ -45,39 +28,27 @@ void GadgetWindow::arrange(bool transition) {
         view.maxWidth = dips(info.rcWork.right - info.rcWork.left) - 8;
     }
     view.now = nowEpochSeconds();
-    const int bandPixels = pixels(normalHoverBand);
-    view.hoverBelow = monitor && view.hovered && showsHoverControls() &&
-                      normalHoverBelow(cardTop, info.rcWork.top, bandPixels);
-    const bool hadHover = layout.hoverRect.w > 0;
-    // Share the rounded physical inset between rendering and window placement at fractional DPI.
-    layout = makeLayout(config, view, dips(bandPixels));
+    layout = makeLayout(config, view);
     view.scroll = layout.scroll;
-    const bool hasHover = layout.hoverRect.w > 0;
-    const int newOffset = pixels(layout.hoverTopInset);
-    const int cardHeight = pixels(layout.cardBounds().h);
-    const int w = pixels(layout.width), h = cardHeight + (hasHover ? bandPixels : 0);
-    int x = r.left, y = cardTop - newOffset;
+    const int w = pixels(layout.width), h = pixels(layout.height);
+    int x = r.left, y = r.top;
     if (monitor && !captured) {
         x = std::clamp<LONG>(x, info.rcWork.left, std::max(info.rcWork.left, info.rcWork.right - w));
-        // Keep the card in bounds even when a tall card leaves no room for the extra band.
-        y = std::clamp<LONG>(y, info.rcWork.top,
-                             std::max(info.rcWork.top, info.rcWork.bottom - cardHeight - newOffset));
+        y = std::clamp<LONG>(y, info.rcWork.top, std::max(info.rcWork.top, info.rcWork.bottom - h));
     }
     const bool resized = w != r.right - r.left || h != r.bottom - r.top;
-    const bool shapeChanged = hadHover != hasHover || newOffset != hoverOffsetPx || (hasHover && resized);
-    const bool redraw = resized || shapeChanged || transition;
-    hoverOffsetPx = newOffset;
+    const bool redraw = resized || transition;
     if (resized || x != r.left || y != r.top) {
         UINT flags = SWP_NOZORDER | SWP_NOACTIVATE;
         if (redraw) flags |= SWP_NOREDRAW;
         if (!resized) flags |= SWP_NOSIZE;
         SetWindowPos(hwnd, nullptr, x, y, w, h, flags);
     }
-    if (shapeChanged) updateHoverRegion(w, h, cardHeight);
     if (redraw && surface.paint(hwnd, layout, dpi, true))
         ValidateRect(hwnd, nullptr);
     else
         InvalidateRect(hwnd, nullptr, FALSE);
+    if (hoverBar.visible()) updateHoverBar();
 }
 void GadgetWindow::theme() {
     view.light = config.lightTheme(systemUsesLightTheme(L"AppsUseLightTheme"));
@@ -130,7 +101,7 @@ void GadgetWindow::visibility(bool show) {
         settings.stopReorder();
         view.hovered = false;
         clearTip();
-        arrange();
+        hideHoverBar();
     }
     ShowWindow(hwnd, show ? SW_SHOW : SW_HIDE);
     config.hidden = !show;
@@ -140,6 +111,7 @@ void GadgetWindow::visibility(bool show) {
 void GadgetWindow::trayMenu() {
     if (closing) return;
     clearTip();
+    hideHoverBar();
     POINT point{};
     if (GetCursorPos(&point))
         menu.show(hwnd, point, true, config.theme == "auto" ? lightTray : view.light,
@@ -149,6 +121,7 @@ void GadgetWindow::trayMenu() {
 void GadgetWindow::widgetMenu(POINT point) {
     if (closing) return;
     clearTip();
+    hideHoverBar();
     menu.show(hwnd, point, false, view.light, buildWidgetContextMenu(config.compact));
 }
 

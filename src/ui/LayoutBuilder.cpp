@@ -18,7 +18,7 @@ Mark providerMark(ProviderKind p) {
     if (p == ProviderKind::Codex) return Mark::Codex;
     return p == ProviderKind::Claude ? Mark::Claude : Mark::Antigravity;
 }
-Builder::Builder(const AppConfig& config, const View& view) : cfg(config), v(view) {
+Builder::Builder(const View& view) : v(view) {
     out.light = v.light;
 }
 Item& Builder::add(Mark mark, Rect r, Ink ink, float radius) {

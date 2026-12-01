@@ -1,5 +1,5 @@
 #pragma once
-#include "TooltipWindow.h"
+#include "HoverBarWindow.h"
 #include "PopupMenuWindow.h"
 #include "WorkerQueue.h"
 #include "SettingsController.h"
@@ -22,6 +22,7 @@ private:
     static constexpr UINT_PTR spinTimer = 3;
     static constexpr UINT_PTR reorderTimer = 4;
     static constexpr UINT_PTR cliTimer = 5;
+    static constexpr UINT_PTR hoverTimer = 6;
 
     AppOptions options;
     std::wstring home;
@@ -38,6 +39,7 @@ private:
     Layout layout;
     Surface surface;
     TooltipWindow tooltip;
+    HoverBarWindow hoverBar{tooltip};
     PopupMenuWindow menu;
     SettingsController settings{*this};
     Hit pressed;
@@ -46,9 +48,9 @@ private:
     bool captured = false;
     bool moved = false;
     bool animating = false;
+    bool hoverCheckPending = false;
     float grabOffset = 0;
     UINT dpi = 96;
-    int hoverOffsetPx = 0;
     WorkerQueue jobs;
 
     bool save();
@@ -59,7 +61,6 @@ private:
     float dips(int px) const;
     Hit hit(LPARAM) const;
     void arrange(bool transition = false);
-    void updateHoverRegion(int width, int height, int cardHeight);
     void theme();
     void updateTray();
     void visibility(bool);
@@ -70,6 +71,11 @@ private:
     void hover(LPARAM);
     void activate(const Hit&);
     bool showsHoverControls() const;
+    void updateHoverBar();
+    void hideHoverBar();
+    void cancelHoverCheck();
+    void hoverBarLeave();
+    HWND hoverWindow() const;
     bool movable(Action) const;
     void mouseMove(LPARAM);
     void mouseUp(LPARAM);

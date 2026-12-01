@@ -41,5 +41,7 @@ public:
 };
 
 void applyFramelessChrome(HWND hwnd, bool light);
+HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT bounds,
+                          void* state = nullptr);
 
 } // namespace qg

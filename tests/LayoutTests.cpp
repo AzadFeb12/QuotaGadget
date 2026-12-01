@@ -1,4 +1,4 @@
-#include "ui/Layout.h"
+#include "ui/HoverBarWindow.h"
 #include <algorithm>
 #include <stdexcept>
 
@@ -12,58 +12,47 @@ bool hasAction(const Layout& l, Action a) {
     return std::any_of(l.regions.begin(), l.regions.end(), [&](const Region& r) { return r.hit.action == a; });
 }
 
-void floatingToolbar(const AppConfig& config, View view) {
-    constexpr int cardTop = 520, band = static_cast<int>(normalHoverBand);
-    require(normalHoverBelow(cardTop, cardTop - band + 1, band) &&
-                !normalHoverBelow(cardTop, cardTop - band, band) && !normalHoverBelow(cardTop, -500, band) &&
-                normalHoverBelow(-700, -700, 52),
-            "flip below when the toolbar would cross the monitor work area, including negative origins");
-    const auto idle = makeLayout(config, view);
-    require(idle.surfaceRect.x == 0 && idle.surfaceRect.y == 0 && idle.surfaceRect.w == 156 &&
-                idle.surfaceRect.h == idle.height && idle.hoverTopInset == 0 && idle.hoverRect.w == 0,
-            "idle window matches the radial card");
-    view.hovered = true;
+bool sameBounds(Rect a, Rect b) {
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+void hoverBarLayoutTests() {
+    constexpr RECT work{-1920, -100, 0, 900};
+    const auto above = placeHoverBarRect({-170, -74, -14, 60}, work, 76, 26);
+    const RECT expectedAbove{-90, -100, -14, -74};
+    require(!above.below && EqualRect(&above.rect, &expectedAbove),
+            "the bar fits exactly above the card and shares its right edge");
+    const auto flipped = placeHoverBarRect({-170, -75, -14, 60}, work, 76, 26);
+    const RECT expectedBelow{-90, 60, -14, 86};
+    require(flipped.below && EqualRect(&flipped.rect, &expectedBelow),
+            "one pixel less room flips the bar directly below");
+    const auto left = placeHoverBarRect({-2020, 10, -1864, 90}, work, 76, 26);
+    const auto right = placeHoverBarRect({-140, 10, 16, 90}, work, 76, 26);
+    const auto tall = placeHoverBarRect({-312, -100, 0, 892}, work, 152, 52);
+    require(left.rect.left == work.left && right.rect.right == work.right &&
+                tall.below && tall.rect.bottom == work.bottom,
+            "placement clamps both horizontal edges and stays inside a work area with a tall card");
     for (bool below : {false, true}) {
-        view.hoverBelow = below;
-        const auto hovered = makeLayout(config, view);
-        const auto& card = hovered.surfaceRect;
-        const auto windowY = cardTop - hovered.hoverTopInset;
-        const auto contentTop = windowY + hovered.hoverTopInset;
-        require(hovered.hoverTopInset == (below ? 0 : normalHoverBand) &&
-                    hovered.height == idle.height + normalHoverBand && card.x == idle.surfaceRect.x &&
-                    card.w == idle.surfaceRect.w && card.h == idle.surfaceRect.h &&
-                    windowY + card.y == cardTop && windowY + card.y + card.h == cardTop + idle.surfaceRect.h,
-                "card surface and bottom edge stay exactly at rest");
-        for (size_t i = 0; i < idle.items.size(); ++i) {
-            const auto& a = idle.items[i];
-            const auto& b = hovered.items.at(i);
-            require(a.mark == b.mark && a.text == b.text && a.rect.x == b.rect.x &&
-                        contentTop + b.rect.y == cardTop + a.rect.y && a.rect.w == b.rect.w &&
-                        a.rect.h == b.rect.h && b.clipped,
-                    "every ring, label, and divider stays exactly at rest");
-        }
-        for (size_t i = 0; i < idle.regions.size(); ++i) {
-            const auto& a = idle.regions[i];
-            const auto& b = hovered.regions.at(i);
-            require(a.hit.index == b.hit.index && contentTop + b.rect.y == cardTop + a.rect.y &&
-                        hovered.hit(27, hovered.hoverTopInset + b.rect.y + 1).index == a.hit.index,
-                    "every account hit region stays exactly at rest");
-        }
-        const float pillY = below ? card.h + 4 : 0;
-        const auto& pill = hovered.items.at(idle.items.size());
-        require(pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 && pill.rect.x == 80 &&
-                    pill.rect.y == pillY && pill.rect.w == 76 && pill.rect.h == 22,
-                "pill uses the card glass with a four-DIP gap");
-        require(hovered.hit(96, pillY + 11).action == Action::Refresh &&
-                    hovered.hit(118, pillY + 11).action == Action::ToggleCompact &&
-                    hovered.hit(140, pillY + 11).action == Action::Settings,
-                "all three controls accept hits on both sides of the card");
-        const float gapY = below ? card.h + 2 : 24;
-        require(hovered.acceptsPointer(118, gapY) && hovered.acceptsPointer(118, pillY + 11) &&
-                    !hovered.acceptsPointer(79, pillY + 11) &&
-                    hovered.hit(79, pillY + 11).action == Action::Surface &&
-                    !hovered.togglesOnDoubleClick(118, gapY, Face::Gadget),
-                "the bridge receives pointer input and the empty band passes it through");
+        const auto bar = makeHoverBarLayout(below, below, 57, Action::ToggleCompact);
+        const float pillY = below ? 4.0f : 0.0f;
+        const auto& pill = bar.items.front();
+        require(bar.width == 76 && bar.height == 26 && !bar.glass && bar.light == below &&
+                    pill.mark == Mark::Box && pill.ink == Ink::Glass && pill.radius == 11 &&
+                    sameBounds(pill.rect, {0, pillY, 76, 22}),
+                "the 76 by 26 window leaves four transparent DIPs on the card side of the pill");
+        const auto refresh = bar.hit(16, pillY + 11), compact = bar.hit(38, pillY + 11),
+                   settings = bar.hit(60, pillY + 11);
+        require(refresh.action == Action::Refresh && refresh.tip == L"Refresh" &&
+                    compact.action == Action::ToggleCompact && compact.tip == L"Compact" &&
+                    settings.action == Action::Settings && settings.tip == L"Settings" &&
+                    bar.hit(38, below ? 2.0f : 24.0f).action == Action::Surface,
+                "the three controls have labeled hit targets and the touch strip has no action");
+        const auto& refreshGlyph = bar.items.at(1);
+        const auto& highlight = bar.items.at(2);
+        require(bar.items.size() == 5 && refreshGlyph.mark == Mark::Refresh && refreshGlyph.angle == 57 &&
+                    highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
+                    highlight.radius == 7 && sameBounds(highlight.rect, {28, pillY + 2, 20, 18}),
+                "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
     }
 }
 } // namespace
@@ -140,7 +129,7 @@ void layoutTests() {
                 tip.find(L" (") != tip.npos,
             "saved reset history and exact local times are present");
     require(tip.find(L"Cached quota") != tip.npos, "stale data is identified in the account tooltip");
-    floatingToolbar(cfg, view);
+    hoverBarLayoutTests();
 }
 
 } // namespace qg::test

@@ -1,4 +1,5 @@
 #include "Preview.h"
+#include "ui/HoverBarWindow.h"
 #include "ui/PopupMenuWindow.h"
 #include "ui/RenderGraphics.h"
 #include "platform/FileSystem.h"
@@ -37,15 +38,15 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& p
     check(frame->Commit());
     check(encoder->Commit());
 }
-} // namespace
-
-void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path) {
+void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path,
+                    const Layout* hoverBar = nullptr) {
     auto wic = imaging();
     ComPtr<ID2D1Factory> d2d;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
     ComPtr<IWICBitmap> bitmap;
+    const float barHeight = hoverBar ? hoverBar->height : 0;
     check(wic->CreateBitmap(static_cast<UINT>(std::ceil(layout.width * 2)),
-                            static_cast<UINT>(std::ceil(layout.height * 2)), GUID_WICPixelFormat32bppPBGRA,
+                            static_cast<UINT>(std::ceil((layout.height + barHeight) * 2)), GUID_WICPixelFormat32bppPBGRA,
                             WICBitmapCacheOnLoad, &bitmap));
     check(bitmap->SetResolution(192, 192));
     ComPtr<ID2D1RenderTarget> target;
@@ -61,19 +62,22 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
         paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
-    target->FillRoundedRectangle(rounded(layout.cardBounds(), layout.cornerRadius), backdrop.Get());
-    if (layout.hoverRect.w > 0) {
-        for (const auto& item : layout.items)
-            if (item.mark == Mark::Box && item.ink == Ink::Glass)
-                target->FillRoundedRectangle(rounded(item.rect, item.radius), backdrop.Get());
-    }
+    target->SetTransform(D2D1::Matrix3x2F::Translation(0, barHeight));
+    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
     auto hr = renderer.draw(target.Get(), layout);
+    if (SUCCEEDED(hr) && hoverBar) {
+        target->SetTransform(D2D1::Matrix3x2F::Translation(layout.width - hoverBar->width, 0));
+        const auto& pill = hoverBar->items.front();
+        target->FillRoundedRectangle(rounded(pill.rect, pill.radius), backdrop.Get());
+        hr = renderer.draw(target.Get(), *hoverBar);
+    }
     check(target->EndDraw());
     check(hr);
     renderer.detach();
     target.Reset();
     writePng(wic.Get(), bitmap.Get(), path);
 }
+} // namespace
 
 Layout makeIconSheetLayout() {
     Layout sheet;
@@ -164,11 +168,11 @@ int renderAllPreviews(const std::wstring& directory) {
             for (bool compact : {false, true}) {
                 config.compact = compact;
                 auto name = prefix + (compact ? L"compact.png" : L"radial.png");
-                savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, name));
+                const auto card = makeLayout(config, view);
+                savePreviewPng(renderer, card, joinPath(directory, name));
                 if (!compact) {
-                    view.hovered = true;
-                    savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"radial-hover.png"));
-                    view.hovered = false;
+                    const auto bar = makeHoverBarLayout(light, false, 0);
+                    savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar);
                 }
             }
             config.theme = light ? "light" : "dark";

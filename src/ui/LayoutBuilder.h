@@ -7,12 +7,11 @@ namespace qg {
 Mark providerMark(ProviderKind provider);
 
 struct Builder {
-    const AppConfig& cfg;
     const View& v;
     Layout out;
     bool clipped = false;
 
-    explicit Builder(const AppConfig& config, const View& view);
+    explicit Builder(const View& view);
     Item& add(Mark mark, Rect rect, Ink ink = Ink::Primary, float radius = 0);
     void box(Rect rect, Ink ink, float radius = 0);
     Item& text(Rect rect, std::wstring_view value, float size = 12, Ink ink = Ink::Primary, bool bold = false,

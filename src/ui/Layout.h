@@ -35,7 +35,7 @@ enum class Action {
 
 struct View {
     Face face = Face::Gadget;
-    bool light = false, signingIn = false, hovered = false, hoverBelow = false;
+    bool light = false, signingIn = false, hovered = false;
     std::wstring status;
     std::wstring cliUpdateStatus;
     bool updatingClis = false, cliUpdateAvailable = true;
@@ -100,25 +100,16 @@ struct Layout {
     Layout& operator=(Layout&&) noexcept;
     ~Layout();
     float width = 286, height{}, maxScroll{}, scroll{};
-    bool light{};
+    bool light{}, glass = true;
     float cornerRadius = 16;
     Rect viewport;
-    Rect surfaceRect{}, hoverRect{};
-    // Clipped content uses card coordinates. The surface and hover band use window coordinates.
-    float hoverTopInset{};
     std::vector<Item> items;
     std::vector<Region> regions;
     std::vector<Rect> cards;
-    Rect cardBounds() const;
-    bool acceptsPointer(float x, float y) const;
     Hit hit(float x, float y) const;
     bool togglesOnDoubleClick(float x, float y, Face face) const;
 };
-inline constexpr float normalHoverBand = 26.0f;
-constexpr bool normalHoverBelow(int cardTop, int workTop, int bandPixels) {
-    return cardTop - bandPixels < workTop;
-}
-Layout makeLayout(const AppConfig&, const View&, float hoverBand = normalHoverBand);
+Layout makeLayout(const AppConfig&, const View&);
 
 struct MenuItem {
     Action action;

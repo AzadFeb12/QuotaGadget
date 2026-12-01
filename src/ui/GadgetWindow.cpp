@@ -17,6 +17,7 @@ void GadgetWindow::close() {
     jobs.cancelAll();
     menu.hide();
     clearTip();
+    hideHoverBar();
     ShowWindow(hwnd, SW_HIDE);
     if (jobs.empty()) DestroyWindow(hwnd);
 }
@@ -30,12 +31,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;
-    case WM_NCHITTEST: {
-        if (layout.height <= 0) break;
-        POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ScreenToClient(hwnd, &point);
-        return layout.acceptsPointer(dips(point.x), dips(point.y)) ? HTCLIENT : HTTRANSPARENT;
-    }
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
@@ -61,7 +56,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             settings.animationFrame(GetTickCount64());
         else if (wp == spinTimer) {
             view.spin = std::fmod(view.spin + 14.4f, 360.0f);
-            arrange();
+            if (hoverBar.visible()) updateHoverBar();
+        } else if (wp == hoverTimer) {
+            if (hoverCheckPending) {
+                cancelHoverCheck();
+                if (!captured && !hoverWindow()) hideHoverBar();
+            }
         } else if (wp == clockTimer) {
             if (IsWindowVisible(hwnd))
                 arrange();
@@ -80,7 +80,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         dpi = HIWORD(wp);
         if (!captured) {
             auto* suggested = reinterpret_cast<RECT*>(lp);
-            if (hoverOffsetPx) hoverOffsetPx = pixels(normalHoverBand);
             SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, 0, 0,
                          SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
         }
@@ -108,13 +107,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         clearTip();
         start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
         ClientToScreen(hwnd, &start);
-        if (!view.hovered && showsHoverControls()) {
-            view.hovered = true;
-            arrange();
-            POINT point = start;
-            ScreenToClient(hwnd, &point);
-            lp = MAKELPARAM(point.x, point.y);
-        }
         pressed = hit(lp);
         captured = true;
         moved = false;
@@ -122,7 +114,6 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             grabOffset =
                 dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - view.reorder.offset(pressed.index);
         GetWindowRect(hwnd, &atPress);
-        atPress.top += hoverOffsetPx;
         SetCapture(hwnd);
         return 0;
     case WM_CONTEXTMENU:
@@ -131,7 +122,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (point.x == -1 && point.y == -1) {
                 RECT bounds{};
                 GetWindowRect(hwnd, &bounds);
-                point = {bounds.left + pixels(12), bounds.top + hoverOffsetPx + pixels(12)};
+                point = {bounds.left + pixels(12), bounds.top + pixels(12)};
             }
             widgetMenu(point);
         }
@@ -150,19 +141,11 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEHOVER:
         if (!menu.visible()) hover(lp);
         return 0;
-    case WM_MOUSELEAVE: {
+    case WM_MOUSELEAVE:
         clearTip();
-        if (captured) return 0;
-        POINT point{};
-        if (view.hovered && showsHoverControls() && GetCursorPos(&point) && WindowFromPoint(point) == hwnd) {
-            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_HOVER, hwnd, HOVER_DEFAULT};
-            TrackMouseEvent(&track);
-            return 0;
-        }
         view.hovered = false;
-        if (showsHoverControls()) arrange();
+        hoverBarLeave();
         return 0;
-    }
     case WM_LBUTTONUP:
         mouseUp(lp);
         return 0;
@@ -174,6 +157,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         if (captured) {
             settings.cancelDrag();
             arrange();
+            hoverBarLeave();
         }
         return 0;
     case WM_KEYDOWN:
@@ -181,6 +165,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (captured) {
                 settings.cancelDrag();
                 arrange();
+                hoverBarLeave();
             } else if (view.face == Face::Settings)
                 activate({Action::Done, -1, {}});
         }
@@ -191,6 +176,13 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         else if (lp == WM_RBUTTONUP)
             trayMenu();
         return 0;
+    case HoverBarWindow::pointer:
+        if (wp)
+            cancelHoverCheck();
+        else
+            hoverBarLeave();
+        return 0;
+    case HoverBarWindow::selected:
     case PopupMenuWindow::selected:
         if (!closing) activate({static_cast<Action>(wp), -1, {}});
         return 0;

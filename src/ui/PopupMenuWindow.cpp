@@ -12,10 +12,9 @@ constexpr float padding = 5, rowHeight = 30, labelLeft = 31, labelRight = 32;
 } // namespace
 
 Layout makePopupMenuLayout(Surface& surface, const MenuItems& items, bool light, UINT dpi, int active) {
-    AppConfig config;
     View view;
     view.light = light;
-    Builder menu(config, view);
+    Builder menu(view);
     // Reserve the first item for selection so changing it leaves the rest of the layout intact.
     menu.box({}, light ? Ink::Tonal : Ink::Elevated, 7);
     menu.out.cornerRadius = 12;
@@ -108,14 +107,8 @@ void PopupMenuWindow::show(HWND parent, POINT anchor, bool tray, bool light, con
     MONITORINFO monitor{sizeof(monitor), {}, {}, 0};
     if (!GetMonitorInfoW(MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST), &monitor)) return;
     if (!window) {
-        WNDCLASSW type{};
-        type.hInstance = GetModuleHandleW(nullptr);
-        type.lpfnWndProc = proc;
-        type.lpszClassName = popupClass;
-        type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-        if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
-        window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOREDIRECTIONBITMAP, popupClass,
-                                 L"", WS_POPUP, anchor.x, anchor.y, 1, 1, parent, nullptr, type.hInstance, this);
+        window = createFramelessPopup(parent, popupClass, proc, WS_EX_TOPMOST,
+                                      {anchor.x, anchor.y, anchor.x + 1, anchor.y + 1}, this);
         if (!window) return;
         owner = parent;
     } else {

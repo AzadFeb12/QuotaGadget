@@ -84,14 +84,8 @@ void TooltipWindow::show(HWND owner, POINT anchor, UINT dpi, bool light, std::ws
     }
     if (showing && light == lightTheme && dpi == shownDpi && text == shownText) return;
     if (!window) {
-        WNDCLASSW type{};
-        type.hInstance = GetModuleHandleW(nullptr);
-        type.lpfnWndProc = windowProc;
-        type.lpszClassName = tooltipClass;
-        if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return;
-        window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT |
-                                     WS_EX_NOREDIRECTIONBITMAP,
-                                 tooltipClass, L"", WS_POPUP, 0, 0, 1, 1, owner, nullptr, type.hInstance, nullptr);
+        window = createFramelessPopup(owner, tooltipClass, windowProc,
+                                      WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, {0, 0, 1, 1});
         if (!window) return;
     }
 

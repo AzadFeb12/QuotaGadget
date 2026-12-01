@@ -149,4 +149,15 @@ void applyFramelessChrome(HWND hwnd, bool light) {
     DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, &backdrop, sizeof(backdrop));
 }
 
+HWND createFramelessPopup(HWND owner, const wchar_t* name, WNDPROC proc, DWORD style, RECT r, void* state) {
+    WNDCLASSW type{};
+    type.hInstance = GetModuleHandleW(nullptr);
+    type.lpfnWndProc = proc;
+    type.lpszClassName = name;
+    type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) return nullptr;
+    return CreateWindowExW(style | WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP, name, L"", WS_POPUP,
+                           r.left, r.top, r.right - r.left, r.bottom - r.top, owner, nullptr, type.hInstance, state);
+}
+
 } // namespace qg
