@@ -1,6 +1,6 @@
 # QuotaGadget
 
-A Windows desktop widget and macOS menu-bar popover for live **Codex**, **Claude Code**, and **Antigravity** quota tracking.
+Native Windows desktop widget and macOS menu-bar app for live **Codex**, **Claude Code**, and **Antigravity** quota tracking.
 
 <table>
   <tr>
@@ -23,9 +23,9 @@ A Windows desktop widget and macOS menu-bar popover for live **Codex**, **Claude
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-menu.png">
         <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-menu.png">
-        <img alt="Tray and widget context menu" src="docs/screenshots/dark-menu.png" width="170">
+        <img alt="Context menu" src="docs/screenshots/dark-menu.png" width="170">
       </picture>
-      <br><sub><b>Tray &amp; Context Menu</b></sub>
+      <br><sub><b>Quick Menu</b></sub>
     </td>
     <td align="center" valign="middle">
       <picture>
@@ -38,61 +38,59 @@ A Windows desktop widget and macOS menu-bar popover for live **Codex**, **Claude
   </tr>
 </table>
 
-## Quick Start
+## Install
 
-**Windows (PowerShell):**
+**Windows x64 (PowerShell):**
 
 ```powershell
 irm https://raw.githubusercontent.com/TomGuo15/QuotaGadget/main/install.ps1 | iex
 ```
 
-**macOS 13+ (Terminal):**
+**macOS 13+ Universal (Terminal):**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/TomGuo15/QuotaGadget/main/install.sh | sh
 ```
 
-Re-run the same command to upgrade in place. The installers verify the downloaded package against `SHA256SUMS.txt` before replacing it. You can also download `QuotaGadget.exe` or `QuotaGadget.dmg` directly from [Releases](https://github.com/TomGuo15/QuotaGadget/releases/latest). On macOS, open the disk image and drag `QuotaGadget.app` into Applications. The ad-hoc signed Universal app supports Intel and Apple silicon.
+Re-run either command anytime to upgrade in place (verified against `SHA256SUMS.txt`), or download [`QuotaGadget.exe`](https://github.com/TomGuo15/QuotaGadget/releases/latest/download/QuotaGadget.exe) and [`QuotaGadget.dmg`](https://github.com/TomGuo15/QuotaGadget/releases/latest/download/QuotaGadget.dmg) directly from [Releases](https://github.com/TomGuo15/QuotaGadget/releases/latest).
 
-Existing local logins are detected automatically; add or reorder accounts anytime in **Settings**.
+## Usage
 
-On macOS, click the menu-bar gauge to open or close the popover. Right-click or Control-click it for Refresh now, Compact mode, Settings, and Quit. The popover stays open during sign-in. Settings includes Launch at login.
+Existing local CLI and desktop logins are detected automatically on first launch. Add, remove, or reorder multiple accounts anytime in **Settings**.
 
-**Windows gestures**
+| Action | Windows (Desktop Widget) | macOS (Menu-Bar Popover) |
+| --- | --- | --- |
+| **Show / Hide** | Click system tray icon | Click menu-bar gauge |
+| **Normal ↔ Compact** | Double-click, click `⌃` / `⌄`, or right-click | Double-click, click `⌃` / `⌄`, or right-click |
+| **Inspect reset & tier** | Hover any account row or Compact ring | Hover any account row or Compact ring |
+| **Quick menu** | Right-click widget or tray icon | Right-click or `Ctrl`-click menu-bar icon or card |
+| **Move / Reorder** | Drag widget anywhere · Drag `⋮⋮` in **Settings** (`Esc` cancels) | Drag `⋮⋮` in **Settings** (`Esc` cancels) |
 
-| Action | Gesture |
-| --- | --- |
-| Switch **Normal ↔ Compact** | Double-click widget, click `⌃` / `⌄`, or right-click → **Compact mode** |
-| Inspect reset times & tier | Hover any account row or Compact micro-ring |
-| Quick menu | Right-click the widget or the tray icon. Use arrow keys, Home, or End to move, Enter or Space to select, and Esc to dismiss. |
-| Move widget / Reorder accounts | Drag widget anywhere · Drag `⋮⋮` rows in **Settings** (`Esc` cancels) |
-| Hide / Show | Click the system tray icon |
+Configuration, cached quotas, and isolated profiles are stored locally in `%APPDATA%\QuotaGadget\` on Windows and `~/Library/Application Support/QuotaGadget/` on macOS. Imported default logins and Keychain items stay strictly read-only.
 
-Data is stored locally in `%APPDATA%\QuotaGadget\` on Windows and `~/Library/Application Support/QuotaGadget/` on macOS (`accounts.json`, `cache.json`, `profiles\`). Imported default CLI logins stay read-only.
+## Build from Source
 
-## Build & Test
-
-Use a Windows x64 Visual Studio Native Tools shell (MSVC + Windows SDK) or a staged portable toolchain:
+**Windows** — Visual Studio x64 Native Tools (`MSVC` + Windows SDK):
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File build\build-cpp.ps1
 ```
 
-- Runs all 28 native C++20 unit test groups and outputs `dist\QuotaGadget.exe` (enforcing `< 300 KiB` and `/W4 /WX`).
-- Optional flags: `-OutDir obj\stage` (build without replacing `dist\QuotaGadget.exe`), `-RenderPreviews obj\v1-previews` (generate 192 DPI synthetic PNG previews).
-- Isolated preview run (no live network/CLI calls): `.\dist\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray`. Use your own synthetic `accounts.json` and sibling `cache.json` to preview populated rows.
+Runs the native C++20 unit test suite and builds unpacked `dist\QuotaGadget.exe` (`< 300 KiB`, `/W4 /WX`, inbox Windows DLLs only). Optional flags: `-OutDir obj\stage`, `-RenderPreviews obj\previews`.
 
-On macOS with Xcode Command Line Tools installed, run the following from the repository root.
+**macOS 13+** — Xcode Command Line Tools (`clang++` + macOS SDK):
 
-```bash
-bash build/build-mac.sh --render-previews obj/mac-previews
+```sh
+bash build/build-mac.sh
 ```
 
-The script runs native tests, verifies both architectures and the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget.dmg`. Omit the preview option to skip the 2× PNGs.
+Runs the native C++20 / Objective-C++ test suite (`-Wall -Wextra -Werror`), verifies both `arm64` and `x86_64` slices plus the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget.dmg`. Optional flag: `--render-previews obj/mac-previews`.
+
+To preview synthetic rows offline without live network or CLI calls on either platform, pass `--isolated --config <path/to/accounts.json> --no-tray`.
 
 ## Architecture
 
-Strict 4-layer one-way layout (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, entrypoint in `src/app`, assets in `resources`). See [ARCHITECTURE.md](ARCHITECTURE.md).
+One-way 4-layer C++20 core (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, with thin native hosts in `src/app` for Win32/Direct2D and `src/mac` for AppKit/CoreGraphics). See [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ---
 
