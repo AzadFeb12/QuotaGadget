@@ -26,7 +26,7 @@ Layout buildTooltipLayout(std::wstring_view text, bool light, float maxWidth, fl
         if (end == text.npos) break;
         start = end + 1;
     }
-    result.width = std::min({maxWidth, 258.0f, std::max(44.0f, std::ceil(widest) + inset * 2)});
+    result.width = std::min({maxWidth, 270.0f, std::max(44.0f, std::ceil(widest) + inset * 2)});
     const auto width = std::max(1.0f, result.width - inset * 2);
     float y = padding;
     size_t count = 0;
