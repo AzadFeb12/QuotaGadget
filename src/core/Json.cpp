@@ -5,6 +5,10 @@
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
+#elif defined(__APPLE__)
+#include <cerrno>
+#include <cstdio>
+#include <xlocale.h>
 #else
 #include <charconv>
 #endif
@@ -112,6 +116,10 @@ Json Json::num(double n) {
     const auto count = _snprintf_s_l(digits, sizeof(digits), _TRUNCATE, "%.17g", numericLocale.value, n);
     if (count < 0) invalid();
     j.value.assign(digits, static_cast<size_t>(count));
+#elif defined(__APPLE__)
+    const int count = snprintf_l(digits, sizeof(digits), nullptr, "%.17g", n);
+    if (count < 0 || static_cast<size_t>(count) >= sizeof(digits)) invalid();
+    j.value.assign(digits, static_cast<size_t>(count));
 #else
     const auto converted = std::to_chars(digits, digits + sizeof(digits), n);
     if (converted.ec != std::errc{}) invalid();
@@ -194,6 +202,12 @@ double Json::number(double fallback) const {
     errno = 0;
     const double n = _strtod_l(value.c_str(), &end, numericLocale.value);
     if (value.empty() || end != value.c_str() + value.size() || !std::isfinite(n) || (n == 0 && errno == ERANGE))
+        return fallback;
+#elif defined(__APPLE__)
+    char* end = nullptr;
+    errno = 0;
+    const double n = strtod_l(value.c_str(), &end, nullptr);
+    if (end == value.c_str() || end != value.c_str() + value.size() || !std::isfinite(n) || (n == 0 && errno == ERANGE))
         return fallback;
 #else
     double n;

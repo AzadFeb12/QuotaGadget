@@ -1,6 +1,8 @@
 #pragma once
 #include "providers/ProviderCommon.h"
+#ifdef _WIN32
 #include <objbase.h>
+#endif
 #include <filesystem>
 #include <stdexcept>
 
@@ -9,6 +11,7 @@ namespace fs = std::filesystem;
 inline void check(bool pass, const char* name) {
     if (!pass) throw std::runtime_error(name);
 }
+#ifdef _WIN32
 struct Temporary {
     fs::path dir;
     Temporary() {
@@ -33,4 +36,5 @@ struct Variable {
     }
     ~Variable() { SetEnvironmentVariableW(key, previous.empty() ? nullptr : previous.c_str()); }
 };
+#endif
 } // namespace qg::test

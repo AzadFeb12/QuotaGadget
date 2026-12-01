@@ -1,7 +1,9 @@
 #include "platform/FileSystem.h"
 #include "platform/Handles.h"
+#ifdef _WIN32
 #include <objbase.h>
 #include <winioctl.h>
+#endif
 #include <algorithm>
 #include <cstdio>
 #include <thread>
@@ -11,6 +13,9 @@ namespace qg::test {
 
 namespace fs = std::filesystem;
 
+void macPlatformTests();
+void macProviderTests();
+void macPresentationTests();
 void oauthTests();
 void desktopHistoryTests();
 void antigravityTests();
@@ -43,14 +48,19 @@ template <class F> void rejects(F operation, const char* failure) {
     throw std::runtime_error(failure);
 }
 struct Fixture {
-    fs::path root, config, profile;
+    fs::path root, profile;
+    std::wstring config;
     Fixture() {
+#ifdef _WIN32
         GUID id{};
         wchar_t buffer[40]{};
         check(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id, buffer, 40), "fixture id");
         root = fs::absolute(fs::temp_directory_path()) / (std::wstring(L"quota-test-") + buffer);
+#else
+        root = fs::canonical(fs::temp_directory_path()) / wideToUtf8(randomPathId());
+#endif
         check(fs::create_directory(root), "create fixture");
-        config = root / L"accounts.json";
+        config = (root / L"accounts.json").wstring();
         profile = root / L"profiles" / L"0123456789abcdef0123456789abcdef";
     }
     ~Fixture() {
@@ -59,6 +69,7 @@ struct Fixture {
     }
 };
 void makeJunction(const fs::path& link, const fs::path& target) {
+#ifdef _WIN32
     // Mount-point records contain a native target followed by an empty display name.
     struct MountPoint {
         DWORD tag;
@@ -80,6 +91,9 @@ void makeJunction(const fs::path& link, const fs::path& target) {
     check(DeviceIoControl(dir.value, FSCTL_SET_REPARSE_POINT, &record, 8u + record.length, nullptr, 0, &returned,
                           nullptr) != FALSE,
           "set junction reparse point");
+#else
+    fs::create_directory_symlink(target, link);
+#endif
 }
 void jsonRoundTrip() {
     auto doc = Json::parse(R"({"values":[null,true,false,-7.50e+21,"\u0000\n\uD83D\uDCAB"],"a":[]})");
@@ -100,7 +114,7 @@ void configRoundTrip() {
         R"({"accounts":[],"autoUpdateClis":true,"lastCliUpdateUtc":"2030-01-12T05:12:01Z","left":-28.25,"future":{"x":[0,1e900,"🎵"]}})");
     Json a = Json::object();
     a.set("provider", Json::str("codex"));
-    a.set("profileDir", Json::str(wideToUtf8(f.profile.native())));
+    a.set("profileDir", Json::str(wideToUtf8(f.profile.wstring())));
     a.set("futureId", Json::str("keep"));
     Json accounts = Json::array();
     accounts.push(a);
@@ -164,9 +178,9 @@ void compactCompatibility() {
 }
 void invalidProfile() {
     Fixture f;
-    check(ownedProfilePath(f.root, f.profile), "fresh owned profile");
-    check(!ownedProfilePath(f.root, f.root / L"unrelated" / f.profile.filename()), "reject external directory");
-    check(!ownedProfilePath(f.root, f.root / L"profiles" / L"default"), "reject non-GUID directory");
+    check(ownedProfilePath(f.root.wstring(), f.profile.wstring()), "fresh owned profile");
+    check(!ownedProfilePath(f.root.wstring(), (f.root / L"unrelated" / f.profile.filename()).wstring()), "reject external directory");
+    check(!ownedProfilePath(f.root.wstring(), (f.root / L"profiles" / L"default").wstring()), "reject non-GUID directory");
     auto dir = f.root / L"profiles";
     fs::create_directory(dir);
     auto external = f.root / L"external";
@@ -175,14 +189,14 @@ void invalidProfile() {
         makeJunction(f.profile, external);
         struct JunctionCleanup {
             const fs::path& link;
-            ~JunctionCleanup() { RemoveDirectoryW(link.c_str()); }
+            ~JunctionCleanup() { std::error_code ignored; fs::remove(link, ignored); }
         } junction{f.profile};
         check(fs::equivalent(f.profile, external), "fixture junction resolves to its synthetic target");
-        check(!ownedProfilePath(f.root, f.profile) && !isSafeIsolatedPath(f.profile / L"auth.json"),
+        check(!ownedProfilePath(f.root.wstring(), f.profile.wstring()) && !isSafeIsolatedPath((f.profile / L"auth.json").wstring()),
               "refuse linked ancestor");
         Json a = Json::object();
         a.set("provider", Json::str("codex"));
-        a.set("profileDir", Json::str(wideToUtf8(f.profile.native())));
+        a.set("profileDir", Json::str(wideToUtf8(f.profile.wstring())));
         Json accounts = Json::array();
         accounts.push(std::move(a));
         Json config = Json::object();
@@ -199,7 +213,7 @@ void invalidProfile() {
 }
 void cacheCompatibility() {
     Fixture f;
-    auto path = f.root / L"cache.json";
+    auto path = (f.root / L"cache.json").wstring();
     AppConfig c;
     c.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
     writeFileAtomic(
@@ -238,10 +252,17 @@ void atomicWrite() {
     Fixture f;
     writeFileAtomic(f.config, "previous");
     {
+#ifdef _WIN32
         KernelHandle lock(CreateFileW(f.config.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
                                       FILE_ATTRIBUTE_NORMAL, nullptr));
         check(lock.value != INVALID_HANDLE_VALUE, "fixture lock");
         rejects([&] { writeFileAtomic(f.config, "overwrite"); }, "replacement must honor sharing");
+#else
+        auto link = f.root / "linked.json";
+        fs::create_symlink(f.config, link);
+        rejects([&] { writeFileAtomic(link.wstring(), "overwrite"); }, "replacement must reject a symlink");
+        fs::remove(link);
+#endif
     }
     check(readFileBytes(f.config) == "previous", "failed replace kept old data");
     check(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}) == 1, "clean failed temporary");
@@ -301,24 +322,39 @@ int runAll() {
                           {"theme preference", themePreference},
                           {"compact compatibility", compactCompatibility},
                           {"layout and hit testing", layoutTests},
+#ifdef _WIN32
                           {"frameless DWM popup", qg::test::windowChrome},
+#endif
                           {"provider parsers", qg::test::providerParserTests},
+#ifdef _WIN32
                           {"owned-only OAuth refresh", oauthTests},
                           {"Claude Desktop fallback", desktopHistoryTests},
                           {"Antigravity daemon and CLI fallback", antigravityTests},
                           {"isolated provider login", providerLoginTests},
+#endif
                           {"radial layout", radialLayoutTests},
                           {"animated Settings reorder", reorderTests},
                           {"CLI version precedence", cliVersionTests},
+#ifdef _WIN32
                           {"CLI process matching", cliProcessTests},
+#endif
                           {"CLI update cadence", cliScheduleTests},
+#ifdef _WIN32
                           {"hidden CLI update commands and cancellation", cliUpdateCommandTests},
+#endif
                           {"CLI update settings", cliSettingsTests},
                           {"portable core contracts", qg::test::coreContracts},
+#ifdef _WIN32
                           {"typed worker execution and cancellation", qg::test::typedWorker},
                           {"widget context menu and account tooltips", qg::test::widgetMenuAndTooltips},
                           {"popup menu model and layout", popupMenuLayout},
-                          {"popup menu placement and keyboard navigation", popupMenuNavigation}};
+                          {"popup menu placement and keyboard navigation", popupMenuNavigation},
+#else
+                          {"macOS platform", macPlatformTests},
+                          {"macOS providers", macProviderTests},
+                          {"macOS presentation", macPresentationTests},
+#endif
+    };
     int failed = 0;
     for (const auto& test : cases) {
         try {

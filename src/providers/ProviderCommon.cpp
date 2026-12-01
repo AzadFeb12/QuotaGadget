@@ -1,5 +1,8 @@
 #include "ProviderCommon.h"
 #include "platform/Process.h"
+#ifdef __APPLE__
+#include "mac/ProvidersMac.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -7,8 +10,13 @@
 namespace qg {
 
 bool sameAccountEmail(const std::string& a, const std::string& b) {
+#ifdef __APPLE__
+    return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(),
+                                    [](char l, char r) { return mac::lowerAscii(l) == mac::lowerAscii(r); });
+#else
     return !a.empty() && !b.empty() &&
            CompareStringOrdinal(utf8ToWide(a).c_str(), -1, utf8ToWide(b).c_str(), -1, TRUE) == CSTR_EQUAL;
+#endif
 }
 
 AccountQuota provider::failed(const char* reason) {
@@ -65,6 +73,7 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 
 namespace {
 constinit SrwLock gates[3];
+#ifdef _WIN32
 std::wstring installed(const wchar_t* var, const wchar_t* relative) {
     auto path = provider::under(var, relative);
     return fileExists(path) ? path : std::wstring{};
@@ -89,16 +98,20 @@ std::wstring onPath(std::wstring_view name) {
     }
     return {};
 }
+#endif
 } // namespace
 
+#ifdef _WIN32
 std::wstring provider::findExecutableOnPath(const std::wstring& name) {
     return onPath(name);
 }
+#endif
 
 SrwLock& providerGate(ProviderKind provider) {
     return gates[static_cast<size_t>(provider)];
 }
 
+#ifdef _WIN32
 std::wstring provider::findProviderCli(ProviderKind p) {
     const wchar_t* name = p == ProviderKind::Codex ? L"codex" : p == ProviderKind::Claude ? L"claude" : L"agy";
     if (auto found = onPath(name); !found.empty()) return found;
@@ -112,6 +125,7 @@ std::wstring provider::findProviderCli(ProviderKind p) {
     if (!path.empty()) return path;
     return provider::findDesktopClaude();
 }
+#endif
 AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
     AccountQuota q;
     if (p == ProviderKind::Codex)
@@ -182,18 +196,40 @@ void identity(const AccountSpec& a, bool owned, const Json& auth, AccountQuota& 
 }
 } // namespace
 AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home, CancelToken stop,
+#ifdef __APPLE__
+                                  OAuthRequest send, ClaudeKeychainReader keychain) {
+#else
                                   OAuthRequest send) {
+#endif
     const bool owned = ownedProfilePath(home, a.profileDir);
     if (!owned && !isDefaultProfile(a)) return failed("Invalid profile");
     const auto path = joinPath(a.profileDir, credential(a.provider));
     if (owned && !isSafeIsolatedPath(path)) return failed("Invalid profile");
+#ifdef __APPLE__
+    const bool fromFile = fileExists(path);
+    std::string original;
+    Json auth;
+    if (fromFile) {
+        original = readFileBytes(path);
+        auth = parseFileBytes(original);
+    } else {
+        if (a.provider != ProviderKind::Claude) return failed("Sign in to load quota");
+        auth = keychain(owned ? a.profileDir : std::wstring{});
+        if (auth.kind != Json::Object) return owned ? failed("Sign in to load quota") : claudeDesktopHistory(stop);
+    }
+#else
     if (!fileExists(path)) {
         if (!owned && a.provider == ProviderKind::Claude) return claudeDesktopHistory(stop);
         return failed("Sign in to load quota");
     }
     const auto original = readFileBytes(path);
     Json auth = parseFileBytes(original);
+#endif
     auto response = usageRequest(a.provider, auth, stop, send);
+#ifdef __APPLE__
+    // Leave Keychain-backed token rotation to the signing CLI.
+    if (!fromFile && response.status == 401) return failed("Login expired — re-login");
+#endif
     if (response.status == 401 && owned && !stop.stop_requested()) {
         if (!exchange(a.provider, auth, stop, send)) return failed("Login expired — re-login");
         if (!ownedProfilePath(home, a.profileDir) || !isSafeIsolatedPath(path)) return failed("Invalid profile");
@@ -235,6 +271,10 @@ bool provider::hasDefaultLogin(const AccountSpec& a) {
     try {
         if (a.provider == ProviderKind::Antigravity) return hasAntigravityDaemon();
         if (!isDefaultProfile(a)) return false;
+#ifdef __APPLE__
+        if (a.provider == ProviderKind::Claude && !fileExists(joinPath(a.profileDir, credential(a.provider))))
+            return hasClaudeHistory() || mac::hasDefaultClaudeKeychainItem();
+#endif
         return fileExists(joinPath(a.profileDir, credential(a.provider))) ||
                (a.provider == ProviderKind::Claude && hasClaudeHistory());
     } catch (const std::exception&) {

@@ -16,7 +16,11 @@ namespace {
 }
 
 bool separator(wchar_t ch) {
+#ifdef _WIN32
     return ch == L'\\' || ch == L'/';
+#else
+    return ch == L'/';
+#endif
 }
 
 bool equalFolded(std::wstring_view left, std::wstring_view right) {
@@ -109,6 +113,9 @@ std::string wideToUtf8(std::wstring_view text) {
 }
 
 std::wstring_view pathRoot(std::wstring_view path) {
+#ifndef _WIN32
+    return path.starts_with(L'/') ? path.substr(0, 1) : std::wstring_view{};
+#else
     if (path.size() >= 3 && path[1] == L':' && separator(path[2])) return path.substr(0, 3);
     if (path.size() >= 2 && separator(path[0]) && separator(path[1])) {
         const auto serverEnd = path.find_first_of(L"\\/", 2);
@@ -118,13 +125,18 @@ std::wstring_view pathRoot(std::wstring_view path) {
         return path.substr(0, shareEnd);
     }
     return {};
+#endif
 }
 
 std::wstring joinPath(std::wstring_view parent, std::wstring_view child) {
     if (parent.empty() || !pathRoot(child).empty()) return std::wstring(child);
     std::wstring result(parent);
     if (child.empty()) return result;
+#ifdef _WIN32
     if (!separator(parent.back())) result += L'\\';
+#else
+    if (!separator(parent.back())) result += L'/';
+#endif
     result += child;
     return result;
 }
@@ -141,14 +153,22 @@ std::wstring joinText(std::initializer_list<std::wstring_view> parts) {
 std::wstring parentPath(std::wstring_view path) {
     const auto root = pathRoot(path);
     if (!root.empty() && path.size() <= root.size()) return std::wstring(root);
+#ifdef _WIN32
     const auto split = path.find_last_of(L"\\/");
+#else
+    const auto split = path.rfind(L'/');
+#endif
     if (split == path.npos) return {};
     return std::wstring(path.substr(0, std::max(split, root.size())));
 }
 
 std::wstring_view fileName(std::wstring_view path) {
     if (path == pathRoot(path)) return {};
+#ifdef _WIN32
     const auto split = path.find_last_of(L"\\/");
+#else
+    const auto split = path.rfind(L'/');
+#endif
     return path.substr(split == path.npos ? 0 : split + 1);
 }
 
@@ -183,7 +203,11 @@ QuotaWindow& QuotaWindow::operator=(QuotaWindow&&) noexcept = default;
 QuotaWindow::~QuotaWindow() = default;
 
 bool AccountSpec::operator==(const AccountSpec& other) const {
+#ifdef _WIN32
     return provider == other.provider && equalFolded(profileDir, other.profileDir);
+#else
+    return provider == other.provider && profileDir == other.profileDir;
+#endif
 }
 
 std::string_view providerName(ProviderKind provider) {

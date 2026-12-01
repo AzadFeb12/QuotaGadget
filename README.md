@@ -1,6 +1,6 @@
 # QuotaGadget
 
-A Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity** quota tracking.
+A Windows desktop widget and macOS menu-bar popover for live **Codex**, **Claude Code**, and **Antigravity** quota tracking.
 
 <table>
   <tr>
@@ -40,8 +40,12 @@ A Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity*
 
 ## Quick Start
 
-1. Download **`QuotaGadget.exe`** from [Releases](https://github.com/TomGuo15/QuotaGadget/releases/latest) and run it (no installer required).
+1. Choose your download on the [releases page](https://github.com/TomGuo15/QuotaGadget/releases/latest). On Windows, run `QuotaGadget.exe`. On macOS 13 or newer, unzip `QuotaGadget-macOS.zip`, move `QuotaGadget.app` into Applications and open it. The ad-hoc signed Universal app supports Intel and Apple silicon.
 2. Existing local logins are detected automatically; add or reorder accounts anytime in **Settings**.
+
+On macOS, click the menu-bar gauge to open or close the popover. Right-click or Control-click it for Refresh now, Compact mode, Settings, and Quit. The popover stays open during sign-in. Settings includes Launch at login.
+
+**Windows gestures**
 
 | Action | Gesture |
 | --- | --- |
@@ -51,7 +55,7 @@ A Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity*
 | Move widget / Reorder accounts | Drag widget anywhere · Drag `⋮⋮` rows in **Settings** (`Esc` cancels) |
 | Hide / Show | Click the system tray icon |
 
-Data is stored locally in `%APPDATA%\QuotaGadget\` (`accounts.json`, `cache.json`, `profiles\`). Imported default CLI logins stay read-only.
+Data is stored locally in `%APPDATA%\QuotaGadget\` on Windows and `~/Library/Application Support/QuotaGadget/` on macOS (`accounts.json`, `cache.json`, `profiles\`). Imported default CLI logins stay read-only.
 
 ## Build & Test
 
@@ -64,6 +68,14 @@ powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1
 - Runs all 28 native C++20 unit test groups and outputs `dist\QuotaGadget.exe` (enforcing `< 300 KiB` and `/W4 /WX`).
 - Optional flags: `-OutDir obj\stage` (build without replacing `dist\QuotaGadget.exe`), `-RenderPreviews obj\v1-previews` (generate 192 DPI synthetic PNG previews).
 - Isolated preview run (no live network/CLI calls): `.\dist\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray`. Use your own synthetic `accounts.json` and sibling `cache.json` to preview populated rows.
+
+On macOS with Xcode Command Line Tools installed, run the following from the repository root.
+
+```bash
+bash build/build-mac.sh --render-previews obj/mac-previews
+```
+
+The script runs native tests, verifies both architectures and the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget-macOS.zip`. Omit the preview option to skip the 2× PNGs.
 
 ## Architecture
 

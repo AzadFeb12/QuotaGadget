@@ -24,8 +24,12 @@ uint32_t quotaGradient(bool light, float fraction, bool arcStroke) {
     return rgb;
 }
 
+#ifdef _WIN32
 D2D1_COLOR_F paletteColor(Ink ink, bool light) {
     using D2D1::ColorF;
+#else
+ColorF paletteColor(Ink ink, bool light) {
+#endif
     switch (ink) {
     case Ink::Glass:
         return light ? ColorF(0xfafbfe, .88f) : ColorF(0x16181e, .86f);

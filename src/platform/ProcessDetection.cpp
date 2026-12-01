@@ -1,9 +1,12 @@
 #include "Process.h"
+#ifdef _WIN32
 #include <tlhelp32.h>
 #include <winternl.h>
+#endif
 
 namespace qg {
 
+#ifdef _WIN32
 namespace {
 bool equal(std::wstring_view a, std::wstring_view b) {
     return a.size() == b.size() && CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
@@ -50,6 +53,8 @@ bool matchesProcess(ProviderKind provider, std::wstring_view image) {
             equal(image.substr(image.size() - suffix.size()), suffix));
 }
 
+#endif
+
 bool matchesCodexNode(std::wstring_view commandLine) {
     std::wstring command(commandLine);
     for (auto& c : command) {
@@ -67,6 +72,7 @@ bool matchesCodexNode(std::wstring_view commandLine) {
     return false;
 }
 
+#ifdef _WIN32
 bool isProviderCliInUse(ProviderKind provider) {
     KernelHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     if (snapshot.value == INVALID_HANDLE_VALUE) return true;
@@ -81,5 +87,6 @@ bool isProviderCliInUse(ProviderKind provider) {
     }
     return GetLastError() != ERROR_NO_MORE_FILES;
 }
+#endif
 
 } // namespace qg

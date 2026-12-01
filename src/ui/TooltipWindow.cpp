@@ -1,15 +1,37 @@
+#ifdef __APPLE__
+#include "mac/RendererMac.h"
+#else
 #include "TooltipWindow.h"
+#endif
 #include <algorithm>
 #include <cmath>
 
 namespace qg {
 namespace {
 
+#ifdef __APPLE__
+// Convert screen coordinates once, then use the same work-area placement as Windows.
+struct Edges { CGFloat left, top, right, bottom; };
+struct Extent { CGFloat cx, cy; };
+Edges edges(CGRect r) {
+    return {CGRectGetMinX(r), -CGRectGetMaxY(r), CGRectGetMaxX(r), -CGRectGetMinY(r)};
+}
+enum class TooltipPlacement { SideWing, HorizontalBar, Pointer };
+#else
 constexpr wchar_t tooltipClass[] = L"QuotaGadget.Tooltip";
+#endif
 
 } // namespace
 
+#ifdef __APPLE__
+Layout makeMacTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight) {
+    const auto textWidth = [](const Item& item) { return static_cast<float>(measureMacText(item, 65536).width); };
+    const auto textHeight = [](const Item& item, float w) { return static_cast<float>(measureMacText(item, w).height); };
+#else
 Layout makeTooltipLayout(Surface& surface, std::wstring_view text, bool light, float maxWidth, float maxHeight) {
+    const auto textWidth = [&](const Item& item) { return surface.measureText(item).widthIncludingTrailingWhitespace; };
+    const auto textHeight = [&](const Item& item, float w) { return surface.measureText(item, w).height; };
+#endif
     Layout result;
     result.light = light;
     result.cornerRadius = 9;
@@ -25,7 +47,7 @@ Layout makeTooltipLayout(Surface& surface, std::wstring_view text, bool light, f
         item.size = start == 0 ? 12.0f : 11.5f;
         item.bold = start == 0;
         item.text = line;
-        item.rect.w = surface.measureText(item).widthIncludingTrailingWhitespace;
+        item.rect.w = textWidth(item);
         widest = std::max(widest, item.rect.w);
         result.items.push_back(std::move(item));
         if (end == text.npos) break;
@@ -37,8 +59,7 @@ Layout makeTooltipLayout(Surface& surface, std::wstring_view text, bool light, f
     size_t count = 0;
     for (auto& item : result.items) {
         item.wrap = item.rect.w > width;
-        const auto height =
-            item.wrap ? std::max(18.0f, std::ceil(surface.measureText(item, width).height) + 2) : 18.0f;
+        const auto height = item.wrap ? std::max(18.0f, std::ceil(textHeight(item, width)) + 2) : 18.0f;
         if (y + height + padding > maxHeight) break;
         item.rect = {inset, y, width, height};
         y += height;
@@ -49,15 +70,20 @@ Layout makeTooltipLayout(Surface& surface, std::wstring_view text, bool light, f
     return result;
 }
 
+#ifdef __APPLE__
+static CGPoint tooltipOrigin(Edges owner, Edges work, CGPoint anchor, Extent size, CGFloat gap,
+                             TooltipPlacement placement) {
+#else
 POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap, TooltipPlacement placement) {
+#endif
     const bool pointer = placement == TooltipPlacement::Pointer;
     const bool inwardLeft = !pointer && owner.left - work.left > work.right - owner.right;
-    LONG x = pointer ? anchor.x : inwardLeft ? owner.right - size.cx : owner.left;
-    const LONG maxX = work.right - size.cx, maxY = work.bottom - size.cy;
-    const LONG below = owner.bottom + gap;
-    LONG y = below <= maxY ? below : owner.top - gap - size.cy;
+    auto x = pointer ? anchor.x : inwardLeft ? owner.right - size.cx : owner.left;
+    const auto maxX = work.right - size.cx, maxY = work.bottom - size.cy;
+    const auto below = owner.bottom + gap;
+    auto y = below <= maxY ? below : owner.top - gap - size.cy;
     if (placement != TooltipPlacement::HorizontalBar) {
-        const LONG left = owner.left - gap - size.cx, right = owner.right + gap;
+        const auto left = owner.left - gap - size.cx, right = owner.right + gap;
         const bool useLeft = left >= work.left && (inwardLeft || right > maxX);
         if (useLeft || right <= maxX) {
             x = useLeft ? left : right;
@@ -68,6 +94,13 @@ POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap, To
             std::clamp(y, work.top, std::max(work.top, maxY))};
 }
 
+#ifdef __APPLE__
+CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool compact) {
+    auto p = tooltipOrigin(edges(owner), edges(visibleFrame), {}, {tooltip.width, tooltip.height}, 8,
+                           compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing);
+    return {p.x, -p.y - tooltip.height};
+}
+#else
 TooltipWindow::~TooltipWindow() {
     if (window && IsWindow(window)) DestroyWindow(window);
 }
@@ -138,4 +171,5 @@ void TooltipWindow::hide() {
     shownText.clear();
 }
 
+#endif
 } // namespace qg

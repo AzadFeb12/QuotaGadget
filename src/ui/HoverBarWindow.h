@@ -1,14 +1,20 @@
 #pragma once
+#ifdef _WIN32
 #include "TooltipWindow.h"
+#else
+#include "Layout.h"
+#endif
 
 namespace qg {
 
+Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredAction = Action::Surface);
+
+#ifdef _WIN32
 struct HoverBarPlacement {
     RECT rect;
     bool below;
 };
 HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG barWidth, LONG barHeight);
-Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredAction = Action::Surface);
 
 class HoverBarWindow {
 public:
@@ -39,4 +45,5 @@ private:
     bool showing = false, topmost = false;
 };
 
+#endif
 } // namespace qg

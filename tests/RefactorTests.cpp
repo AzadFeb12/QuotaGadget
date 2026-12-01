@@ -2,7 +2,9 @@
 #include "core/Scheduler.h"
 #include "platform/FileSystem.h"
 #include "ui/Layout.h"
+#ifdef _WIN32
 #include "ui/TooltipWindow.h"
+#endif
 #include "providers/ProviderCommon.h"
 #include "ui/WorkerQueue.h"
 #include <algorithm>
@@ -18,6 +20,7 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+#ifdef _WIN32
 void tooltipPlacement() {
     constexpr RECT work{-1000, -50, 0, 750};
     constexpr LONG gap = 8;
@@ -90,12 +93,13 @@ LPARAM receiveWorkerMessage(HWND window) {
     }
 }
 
+#endif
 } // namespace
 
 void coreContracts() {
     const std::string unicode = "A\xE6\x97\xA5\xF0\x9F\x8E\xB5";
     const auto wide = utf8ToWide(unicode);
-    require(wideToUtf8(wide) == unicode && wide.size() == 4, "UTF-8 and UTF-16 supplementary round trip");
+    require(wideToUtf8(wide) == unicode && wide.size() == (sizeof(wchar_t) == 2 ? 4 : 3), "UTF-8 and UTF-16 supplementary round trip");
     try {
         utf8ToWide("\xed\xa0\x80");
         throw std::logic_error("Accepted UTF-8 encoded surrogate");
@@ -106,11 +110,17 @@ void coreContracts() {
         throw std::logic_error("Accepted unpaired UTF-16 surrogate");
     } catch (const std::runtime_error&) {
     }
+#ifdef _WIN32
     require(parentPath(L"C:\\profiles") == L"C:\\" && fileName(L"C:\\").empty() &&
                 joinPath(L"C:\\profiles", L"example") == L"C:\\profiles\\example" &&
                 parentPath(L"\\\\server\\share\\file") == L"\\\\server\\share" &&
                 fileExtension(L"C:\\profiles\\.credentials.json") == L".json",
             "Windows path text");
+#else
+    require(parentPath(L"/profiles") == L"/" && fileName(L"/").empty() &&
+                joinPath(L"/profiles", L"example") == L"/profiles/example" && joinPath(L"/profiles", L"/tmp") == L"/tmp",
+            "POSIX path text");
+#endif
     const auto raw =
         R"({"compact": true, "future": 123, "accounts": [{"provider":"antigravity","profileDir":"","extra":9}]})";
     auto config = parseConfigJson(raw);
@@ -146,6 +156,7 @@ void coreContracts() {
     }
 }
 
+#ifdef _WIN32
 void typedWorker() {
     const HWND window =
         CreateWindowExW(0, L"STATIC", nullptr, 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
@@ -238,4 +249,5 @@ void widgetMenuAndTooltips() {
             "tray uses canonical quota labels and order");
 }
 
+#endif
 } // namespace qg::test

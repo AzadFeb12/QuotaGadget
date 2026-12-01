@@ -1,7 +1,9 @@
 #include "ui/Layout.h"
+#ifdef _WIN32
 #include "Preview.h"
 #include <wincodec.h>
 #include <wrl/client.h>
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -19,6 +21,7 @@ const Item& textItem(const Layout& layout, std::wstring_view value) {
     if (it == layout.items.end()) throw std::runtime_error("missing Radial text");
     return *it;
 }
+#ifdef _WIN32
 double luminance(uint32_t rgb) {
     auto linear = [&](int shift) {
         const double s = ((rgb >> shift) & 255) / 255.0;
@@ -138,6 +141,7 @@ void renderedInkContrast(bool light) {
     view.hovered = true;
     require(idlePixels == pixels(), "hover leaves every rendered card pixel unchanged at 125% scaling");
 }
+#endif
 } // namespace
 void radialLayoutTests() {
     const int64_t now = 1000;
@@ -332,7 +336,9 @@ void radialLayoutTests() {
                 require(std::abs(2 * channel - sum) <= 1, "continuous interpolation between gradient stops");
             }
         }
+#ifdef _WIN32
         renderedInkContrast(theme);
+#endif
     }
 }
 

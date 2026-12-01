@@ -4,7 +4,11 @@
 #include <array>
 #include <cmath>
 #include <stdexcept>
+#ifdef _WIN32
 #include <wincred.h>
+#else
+#include "mac/ProvidersMac.h"
+#endif
 
 namespace qg {
 
@@ -77,8 +81,13 @@ struct HubFile {
 };
 std::array<HubFile, 10> hubs() {
     std::array<HubFile, 10> matches;
+#ifdef __APPLE__
+    for (auto dir : {under(L"HOME", L".gemini/antigravity/daemon"),
+                     under(L"HOME", L"Library/Application Support/Antigravity/daemon")}) {
+#else
     for (auto dir : {under(L"USERPROFILE", L".gemini/antigravity/daemon"),
                      under(L"LOCALAPPDATA", L"Antigravity/daemon"), under(L"APPDATA", L"Antigravity/daemon")}) {
+#endif
         if (dir.empty() || !isSafeIsolatedPath(dir)) continue;
         visitDirectory(dir, [&](const DirectoryEntry& entry) {
             if (entry.directory || entry.reparsePoint || !entry.name.starts_with(L"hub_") ||
@@ -107,10 +116,14 @@ Json liveHub(const std::wstring& path) {
         if (pid <= 0 || !visibleAscii(j["csrfToken"].stringView()) ||
             (integer(j["httpPort"], 65535) <= 0 && integer(j["httpsPort"], 65535) <= 0))
             return {};
+#ifdef __APPLE__
+        if (mac::liveProcess(pid)) return j;
+#else
         KernelHandle proc(OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid)));
         if (!proc) return {};
         const auto status = WaitForSingleObject(proc.value, 0);
         if (status == WAIT_TIMEOUT) return j;
+#endif
     } catch (const std::exception&) {
     }
     return {};
@@ -136,7 +149,11 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
         for (const auto& m : status["cascadeModelConfigData"]["clientModelConfigs"].items()) {
             if (!enabled(m)) continue;
             auto label = m["label"].text();
+#ifdef __APPLE__
+            std::transform(label.begin(), label.end(), label.begin(), mac::lowerAscii);
+#else
             CharLowerBuffA(label.data(), static_cast<DWORD>(label.size()));
+#endif
             if (label.starts_with("gemini") && label.find("argon") == label.npos)
                 addFraction(q, "Gemini", m["quotaInfo"], true);
             if (label.starts_with("claude") || label.starts_with("gpt"))
@@ -150,6 +167,7 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
 std::string provider::displayTier(const Json& data) {
     return formatTier(data["_meta"]["antigravity"]["tier"]);
 }
+#ifdef _WIN32
 std::string provider::agyEmail() {
     PCREDENTIALW cred{};
     if (!CredReadW(L"gemini:antigravity", CRED_TYPE_GENERIC, 0, &cred)) return {};
@@ -168,6 +186,7 @@ std::string provider::agyEmail() {
         return {};
     }
 }
+#endif
 std::optional<AccountQuota> provider::daemonQuota(CancelToken stop) {
     const auto deadline = GetTickCount64() + 14000;
     for (const auto& f : hubs()) {
@@ -231,6 +250,18 @@ std::optional<std::string> authRequest(const Json& result, const std::wstring&) 
 constexpr RpcHandshake tierHandshake{acpHello, sessionRequest};
 constexpr RpcHandshake authHandshake{acpHello, authRequest};
 
+#ifdef __APPLE__
+constexpr auto acpArgs = L"acp --log-file /dev/null";
+constexpr auto usageArgs = L"-p /usage --output-format json --log-file /dev/null";
+constexpr auto tierArgs = L"acp --log-file /dev/null --include-default-customizations=false --disable-telemetry";
+constexpr auto homeVariable = L"HOME";
+#else
+constexpr auto acpArgs = L"acp --log-file NUL";
+constexpr auto usageArgs = L"-p /usage --output-format json --log-file NUL";
+constexpr auto tierArgs = L"acp --log-file NUL --include-default-customizations=false --disable-telemetry";
+constexpr auto homeVariable = L"USERPROFILE";
+#endif
+
 struct TierCache {
     SrwLock gate;
     int64_t next{};
@@ -254,7 +285,7 @@ void provider::invalidateAntigravityTier() {
 bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstring& home, CancelToken stop) {
     if (!isSafeIsolatedPath(home)) return false;
     createDirectories(home);
-    return runHiddenProcess(cli, ProcessMode::Login, home, {}, L"acp --log-file NUL", stop,
+    return runHiddenProcess(cli, ProcessMode::Login, home, {}, acpArgs, stop,
                             GetTickCount64() + 600000, &authHandshake)
         .has_value();
 }
@@ -262,19 +293,22 @@ bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstri
 std::string provider::agyCommand(bool tier, CancelToken stop) {
     const auto cli = findProviderCli(ProviderKind::Antigravity);
     if (!tier)
-        return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {},
-                                L"-p /usage --output-format json --log-file NUL", stop)
+        return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop)
             .value_or("");
     auto dir = joinPath(temporaryDirectory(), joinText({L"QuotaGadget-", randomPathId()}));
+#ifdef __APPLE__
+    if (!mac::createPrivateDirectory(dir)) return {};
+#else
     if (!CreateDirectoryW(dir.c_str(), nullptr)) return {};
+#endif
     struct Cleanup {
         const std::wstring& dir;
         ~Cleanup() { removeTemporaryTree(dir); }
     } cleanup{dir};
     return runHiddenProcess(
                cli, ProcessMode::Usage, dir,
-               {{L"USERPROFILE", dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
-               L"acp --log-file NUL --include-default-customizations=false --disable-telemetry", stop,
+               {{homeVariable, dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
+               tierArgs, stop,
                GetTickCount64() + 15000, &tierHandshake)
         .value_or("");
 }

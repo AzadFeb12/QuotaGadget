@@ -1,7 +1,12 @@
 #include "FileSystem.h"
 #include "core/Error.h"
 #include "Handles.h"
+#ifdef _WIN32
 #include <objbase.h>
+#else
+#include <cerrno>
+#include <sys/stat.h>
+#endif
 #include <chrono>
 #include <stdexcept>
 
@@ -11,6 +16,7 @@ namespace {
     fail("Invalid gadget data or path");
 }
 
+#ifdef _WIN32
 bool missing(DWORD error) {
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND;
 }
@@ -20,8 +26,10 @@ std::wstring protectedHome(const wchar_t* key, std::wstring_view child) {
     if (pathRoot(root).empty()) invalidPath();
     return joinPath(root, child);
 }
+#endif
 } // namespace
 
+#ifdef _WIN32
 bool equalPath(std::wstring_view left, std::wstring_view right) {
     if (left.empty() || right.empty()) return left.empty() && right.empty();
     return CompareStringOrdinal(left.data(), static_cast<int>(left.size()), right.data(),
@@ -192,11 +200,22 @@ void writeFileAtomic(const std::wstring& path, std::string_view data) {
     invalidPath();
 }
 
+#endif
+
 AppConfig loadConfigFile(const std::wstring& path) {
+#ifdef _WIN32
     if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES) {
         if (!missing(GetLastError())) invalidPath();
         return {};
     }
+#else
+    struct stat entry{};
+    if (lstat(wideToUtf8(path).c_str(), &entry) != 0) {
+        if (errno != ENOENT) invalidPath();
+        return {};
+    }
+    if (!isSafeIsolatedPath(path) || !S_ISREG(entry.st_mode)) invalidPath();
+#endif
     auto config = parseConfigJson(readFileBytes(path));
     const auto home = parentPath(path);
     for (const auto& row : config.rows) {

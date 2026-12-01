@@ -1,6 +1,6 @@
 # QuotaGadget architecture
 
-QuotaGadget is a Windows x64 desktop widget written in C++20.
+QuotaGadget shares a C++20 model and layout between a Windows x64 desktop widget and a macOS 13+ Universal menu-bar app.
 It reads quota for configured CLI accounts and displays the latest results in
 Normal and Compact views. Settings, cached quota, and isolated profiles live
 under the gadget's application data directory.
@@ -9,7 +9,7 @@ under the gadget's application data directory.
 
 ```mermaid
 flowchart TD
-    App["Win32 entry point"]
+    App["Win32 or AppKit entry point"]
     UI["UI"]
     Providers["Providers"]
     Platform["Platform"]
@@ -23,6 +23,12 @@ flowchart TD
 An arrow points from a caller to a dependency. Modules can also use lower layers
 directly. The build links the entry point and resources with the four layers.
 The test executable connects the same layers to fixtures and offscreen rendering.
+
+## macOS host
+
+`src/mac` supplies the Objective-C++ AppKit entry point, CoreGraphics/CoreText renderer, and platform implementations. An `NSStatusItem` anchors a transient popover. The same layout regions drive drawing and hit testing, including the Settings face. Provider work runs off the main thread and returns results to the AppKit thread. Isolated mode uses the supplied fixture directory and disables discovery, sign-in, quota requests, and updates.
+
+The Finder-launched app resolves CLI executables using the augmented child PATH. Service-specific Keychain queries use the system access controls. Configuration, cache, and owned profiles live under `~/Library/Application Support/QuotaGadget`. Launch at login uses ServiceManagement. `build/build-mac.sh` builds and verifies the signed Universal bundle from both architecture slices.
 
 ## Core
 

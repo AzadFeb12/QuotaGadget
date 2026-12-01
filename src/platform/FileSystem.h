@@ -15,6 +15,9 @@ std::wstring defaultProfileDir(ProviderKind provider);
 bool isDefaultProfile(const AccountSpec&);
 std::wstring gadgetHomeDir();
 std::wstring environment(const wchar_t* key);
+#ifdef __APPLE__
+std::wstring cliSearchPath();
+#endif
 std::wstring temporaryDirectory();
 std::wstring randomPathId();
 uint64_t fileSize(const std::wstring& path);

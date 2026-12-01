@@ -94,6 +94,13 @@ struct SettingsBuilder : Builder {
         y += 9;
         section(y, L"Preferences");
         y += 25;
+#ifdef __APPLE__
+        text({16, y, 170, 34}, L"Launch at login");
+        toggle(240, y + 8, cfg.startWithWindows);
+        region({16, y, 256, 34}, Action::StartWithWindows);
+        box({16, y + 33, 256, 1}, Ink::Divider);
+        y -= 34;
+#else
         for (int j = 0; j < 2; ++j) {
             const float cy = y + static_cast<float>(j * 34);
             text({16, cy, 170, 34}, j == 0 ? L"Always on top" : L"Start with Windows");
@@ -102,6 +109,7 @@ struct SettingsBuilder : Builder {
             region({16, cy, 256, 34}, j == 0 ? Action::AlwaysOnTop : Action::StartWithWindows);
             box({16, cy + 33, 256, 1}, Ink::Divider);
         }
+#endif
         segments(y + 68, L"Theme", {L"Auto", L"Dark", L"Light"},
                  {Action::ThemeAuto, Action::ThemeDark, Action::ThemeLight},
                  cfg.theme == "light"  ? 2
@@ -124,7 +132,11 @@ struct SettingsBuilder : Builder {
         region({16, y + 38, 163, 32}, Action::CliStatus);
         y += 76;
         Rect hide{16, y, 89, 24}, quit{222, y, 50, 24};
+#ifdef __APPLE__
+        text(hide, L"Close", 11, Ink::SecondaryText);
+#else
         text(hide, L"Hide to tray", 11, Ink::SecondaryText);
+#endif
         region(hide, Action::Hide);
         text(quit, L"Quit", 11, Ink::SecondaryText, false, Align::Right);
         region(quit, Action::Quit);

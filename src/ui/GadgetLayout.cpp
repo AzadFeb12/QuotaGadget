@@ -26,7 +26,12 @@ bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
 namespace {
 std::tm localTime(int64_t epoch) {
     std::tm local{};
+#ifdef _WIN32
     if (epoch > 0) localtime_s(&local, &epoch);
+#else
+    const time_t seconds = epoch;
+    if (epoch > 0) localtime_r(&seconds, &local);
+#endif
     return local;
 }
 std::wstring timeText(const std::tm& time, const wchar_t* format) {
@@ -260,7 +265,11 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
         tip += countdown;
         const auto reset = localTime(window.resetEpoch);
         const bool sameDay = reset.tm_year == today.tm_year && reset.tm_yday == today.tm_yday;
+#ifdef _WIN32
         const auto stamp = timeText(reset, sameDay ? L"%H:%M" : L"%b %#d %H:%M");
+#else
+        const auto stamp = timeText(reset, sameDay ? L"%H:%M" : L"%b %e %H:%M");
+#endif
         if (!stamp.empty()) {
             tip += L" (";
             tip += stamp;
@@ -273,7 +282,11 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
         tip += quota.savedResets == 1 ? L" saved reset" : L" saved resets";
         const wchar_t* separator = L" · exp. ";
         for (const auto expiry : quota.resetExpiries) {
+#ifdef _WIN32
             const auto date = timeText(localTime(expiry), L"%b %#d");
+#else
+            const auto date = timeText(localTime(expiry), L"%b %e");
+#endif
             if (date.empty()) continue;
             tip += separator;
             tip += date;

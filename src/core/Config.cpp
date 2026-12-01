@@ -66,7 +66,11 @@ AppConfig parseConfigJson(std::string_view text) {
     c.left = coordinate(root["left"]);
     c.top = coordinate(root["top"]);
     c.alwaysOnTop = root["alwaysOnTop"].flag(true);
+#ifdef __APPLE__
+    c.startWithWindows = root["launchAtLogin"].flag();
+#else
     c.startWithWindows = root["startWithWindows"].flag();
+#endif
     c.compact = root["collapsed"].flag(root["compact"].flag());
     c.hidden = root["hidden"].flag();
     c.autoUpdateClis = root["autoUpdateClis"].flag(true);
@@ -97,7 +101,11 @@ Json serializeConfigJson(const AppConfig& c) {
     root.set("left", c.left ? Json::num(*c.left) : Json{});
     root.set("top", c.top ? Json::num(*c.top) : Json{});
     root.setFlag("alwaysOnTop", c.alwaysOnTop);
+#ifdef __APPLE__
+    root.setFlag("launchAtLogin", c.startWithWindows);
+#else
     root.setFlag("startWithWindows", c.startWithWindows);
+#endif
     root.setFlag("collapsed", c.compact);
     if (root["compact"].kind != Json::Null) root.setFlag("compact", c.compact);
     root.setFlag("hidden", c.hidden);

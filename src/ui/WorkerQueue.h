@@ -38,6 +38,9 @@ struct CliUpdateTaskResult {
 
 using WorkerResult = std::variant<FetchResult, AddAccountResult, DiscoverResult, CliUpdateTaskResult>;
 
+#ifdef __APPLE__
+void executeWorkerTask(WorkerResult&, CancelToken);
+#else
 class WorkerQueue {
 public:
     static constexpr UINT finishedMessage = WM_APP + 1;
@@ -60,4 +63,5 @@ private:
     std::vector<std::unique_ptr<Job>> jobs;
 };
 
+#endif
 } // namespace qg

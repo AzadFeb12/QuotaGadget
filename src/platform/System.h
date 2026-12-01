@@ -4,6 +4,9 @@
 
 namespace qg {
 
+#ifdef __APPLE__
+bool setLaunchAtLogin(bool enable);
+#else
 bool setWindowsStartup(bool enable);
 bool systemUsesLightTheme(const wchar_t* value);
 
@@ -19,5 +22,6 @@ private:
 };
 
 int windowMessageLoop();
+#endif
 
 } // namespace qg

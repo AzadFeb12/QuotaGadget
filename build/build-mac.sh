@@ -1,0 +1,69 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+previews=""
+if [[ $# == 2 && $1 == --render-previews && -n $2 ]]; then
+    previews=$2
+elif [[ $# != 0 ]]; then
+    echo "Usage: $0 [--render-previews <directory>]" >&2
+    exit 2
+fi
+
+export MACOSX_DEPLOYMENT_TARGET=13.0
+obj=obj/mac
+app=dist/QuotaGadget.app
+exe="$app/Contents/MacOS/QuotaGadget"
+assets="$app/Contents/Resources"
+mkdir -p "$obj" "$assets" "$app/Contents/MacOS"
+flags=(-std=c++20 -mmacosx-version-min=13.0 -O2 -Wall -Wextra -Werror -fobjc-arc -Isrc)
+frameworks=(-framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
+            -framework ImageIO -framework Security -framework ServiceManagement)
+shared=(src/core/*.cpp src/providers/*.cpp src/platform/{FileSystem,ProcessDetection}.cpp
+        src/ui/{Theme,LayoutBuilder,GadgetLayout,SettingsLayout,GadgetPresentation,HoverBarWindow,TooltipWindow,WorkerQueue}.cpp
+        src/mac/{PlatformMac,ProcessMac,HttpMac,ProvidersMac,RendererMac}.mm)
+tests=(tests/{Tests,ReorderTests,ProviderParserTests,LayoutTests,RadialLayoutTests,RefactorTests,CliUpdaterTests}.cpp
+       src/mac/{TestsMac,PlatformTests,ProviderTestsMac,PreviewMac}.mm)
+
+# Build both slices once. The tests link the same native slice as the shipped app.
+host=$(uname -m)
+for arch in arm64 x86_64; do
+    out="$obj/$arch"
+    mkdir -p "$out"
+    objects=()
+    for source in "${shared[@]}"; do
+        object="$out/$(basename "${source%.*}").o"
+        xcrun clang++ "${flags[@]}" -arch "$arch" -c "$source" -o "$object"
+        objects+=("$object")
+    done
+    if [[ $arch == "$host" ]]; then
+        xcrun clang++ "${flags[@]}" -arch "$arch" "${tests[@]}" "${objects[@]}" "${frameworks[@]}" -o "$obj/QuotaGadgetTests"
+        "$obj/QuotaGadgetTests"
+        if [[ -n "$previews" ]]; then
+            mkdir -p "$previews"
+            "$obj/QuotaGadgetTests" --render-previews "$previews"
+            for theme in dark light; do
+                for face in radial radial-hover compact settings menu tooltip-normal tooltip-compact; do
+                    test -s "$previews/$theme-$face.png"
+                done
+            done
+        fi
+    fi
+    xcrun clang++ "${flags[@]}" -arch "$arch" src/mac/{MainMac,TasksMac}.mm "${objects[@]}" "${frameworks[@]}" -o "$out/QuotaGadget"
+done
+lipo -create "$obj/arm64/QuotaGadget" "$obj/x86_64/QuotaGadget" -output "$exe"
+lipo -verify_arch arm64 x86_64 "$exe"
+echo "Architectures: $(lipo -archs "$exe")"
+echo "Universal executable: $(stat -f %z "$exe") bytes"
+cp resources/Assets/*.png "$assets/"
+cp resources/mac/Info.plist "$app/Contents/"
+iconset="$obj/AppIcon.iconset"
+mkdir -p "$iconset"
+sips -s format png resources/Assets/Gadget.ico --out "$obj/icon.png" >/dev/null
+for size in 16 32 128 256 512; do
+    sips -z "$size" "$size" "$obj/icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z "$((size * 2))" "$((size * 2))" "$obj/icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+done
+iconutil -c icns "$iconset" -o "$assets/AppIcon.icns"
+codesign --force --deep -s - "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
+ditto -c -k --keepParent "$app" dist/QuotaGadget-macOS.zip

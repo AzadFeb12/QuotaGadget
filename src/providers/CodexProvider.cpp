@@ -157,10 +157,16 @@ void provider::loadCodexResetCredits(AccountQuota& q, const Json& auth, CancelTo
 }
 
 bool provider::signInCodex(const std::wstring& cli, const std::wstring& profile, CancelToken stop) {
+#ifdef __APPLE__
+    return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CODEX_HOME", profile}},
+                            L"-c cli_auth_credentials_store=file login", stop)
+#else
     return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CODEX_HOME", profile}}, L"login", stop)
+#endif
         .has_value();
 }
 
+#ifdef _WIN32
 std::optional<std::string> provider::runCodexUpdate(const std::wstring& cli, const std::wstring& dir,
                                                     CancelToken stop, ULONGLONG deadline) {
     if (!equalPath(fileName(cli), L"codex.cmd") ||
@@ -173,4 +179,5 @@ std::optional<std::string> provider::runCodexUpdate(const std::wstring& cli, con
     return runHiddenProcess(npm, ProcessMode::Update, dir, {{L"npm_config_prefix", dir}},
                             L"install -g @openai/codex@latest", stop, deadline);
 }
+#endif
 } // namespace qg

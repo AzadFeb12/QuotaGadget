@@ -1,6 +1,9 @@
 #pragma once
 #include "platform/FileSystem.h"
 #include "platform/Http.h"
+#ifdef __APPLE__
+#include "mac/ProvidersMac.h"
+#endif
 
 namespace qg {
 
@@ -43,7 +46,13 @@ Reply codexUsageRequest(const Json&, CancelToken, OAuthRequest, bool details);
 std::optional<AccountQuota> fetchCodexCli(const AccountSpec&, const std::wstring& home, CancelToken);
 void loadCodexResetCredits(AccountQuota&, const Json&, CancelToken, OAuthRequest);
 Reply claudeUsageRequest(const Json&, CancelToken, OAuthRequest);
+#ifdef __APPLE__
+using ClaudeKeychainReader = Json (*)(const std::wstring& isolatedProfile);
+AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest,
+                       ClaudeKeychainReader = mac::claudeKeychainCredentials);
+#else
 AccountQuota fetchOAuth(const AccountSpec&, const std::wstring& home, CancelToken, OAuthRequest = httpsRequest);
+#endif
 std::optional<AccountQuota> daemonQuota(CancelToken);
 AccountQuota failed(const char* reason);
 bool hasDefaultLogin(const AccountSpec&);

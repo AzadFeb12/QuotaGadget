@@ -1,5 +1,8 @@
 #include "ProviderCommon.h"
 #include "platform/Process.h"
+#ifdef __APPLE__
+#include "mac/ProvidersMac.h"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -55,6 +58,9 @@ std::vector<std::wstring> histories() {
         auto path = joinPath(root, L"plan-usage-history.json");
         if (fileExists(path) && isSafeIsolatedPath(path)) paths.push_back(path);
     };
+#ifdef __APPLE__
+    add(under(L"HOME", L"Library/Application Support/Claude"));
+#else
     add(under(L"APPDATA", L"Claude"));
     const auto packages = under(L"LOCALAPPDATA", L"Packages");
     if (!packages.empty()) {
@@ -63,6 +69,7 @@ std::vector<std::wstring> histories() {
                 add(joinPath(joinPath(packages, entry.name), L"LocalCache/Roaming/Claude"));
         });
     }
+#endif
     return paths;
 }
 } // namespace
@@ -93,7 +100,11 @@ provider::Reply provider::claudeUsageRequest(const Json& auth, CancelToken stop,
                 "", stop);
 }
 std::wstring provider::findDesktopClaude() {
+#ifdef __APPLE__
+    const auto root = under(L"HOME", L"Library/Application Support/Claude/claude-code");
+#else
     const auto root = under(L"APPDATA", L"Claude/claude-code");
+#endif
     if (root.empty() || !isSafeIsolatedPath(root)) return {};
     std::wstring latestPath;
     uint64_t latest = 0;
@@ -102,7 +113,11 @@ std::wstring provider::findDesktopClaude() {
             if (entry.reparsePoint) return;
             const auto path = joinPath(dir, entry.name);
             if (entry.directory && depth < 4) self(self, path, depth + 1);
+#ifdef __APPLE__
+            if (!entry.directory && entry.name == L"claude" && entry.modified >= latest && mac::isExecutable(path)) {
+#else
             if (!entry.directory && equalPath(entry.name, L"claude.exe") && entry.modified >= latest) {
+#endif
                 latest = entry.modified;
                 latestPath = path;
             }
@@ -114,7 +129,12 @@ std::wstring provider::findDesktopClaude() {
 
 bool provider::signInClaude(const std::wstring& cli, const std::wstring& profile, CancelToken stop) {
     if (!isSafeIsolatedPath(joinPath(profile, L".claude.json"))) return false;
+#ifdef __APPLE__
+    return runHiddenProcess(cli, ProcessMode::Login, profile,
+                            {{L"CLAUDE_CONFIG_DIR", profile}, {L"CLAUDE_SECURESTORAGE_CONFIG_DIR", profile}},
+#else
     return runHiddenProcess(cli, ProcessMode::Login, profile, {{L"CLAUDE_CONFIG_DIR", profile}},
+#endif
                             L"auth login --claudeai", stop)
         .has_value();
 }

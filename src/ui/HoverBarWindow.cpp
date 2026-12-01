@@ -1,15 +1,20 @@
 #include "HoverBarWindow.h"
 #include "LayoutBuilder.h"
+#ifdef _WIN32
 #include <windowsx.h>
+#endif
 #include <algorithm>
 #include <cmath>
 
 namespace qg {
 namespace {
+#ifdef _WIN32
 constexpr wchar_t hoverBarClass[] = L"QuotaGadget.HoverBar";
+#endif
 constexpr float barWidth = 76, barHeight = 26;
 }
 
+#ifdef _WIN32
 HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG height) {
     const LONG x = std::clamp(card.right - width, work.left, std::max(work.left, work.right - width));
     const bool below = card.top - height < work.top;
@@ -17,6 +22,8 @@ HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG heigh
                               std::max(work.top, work.bottom - height));
     return {{x, y, x + width, y + height}, below};
 }
+
+#endif
 
 Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredAction) {
     View view;
@@ -47,6 +54,7 @@ Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredActi
     return std::move(bar.out);
 }
 
+#ifdef _WIN32
 HoverBarWindow::~HoverBarWindow() {
     if (window) DestroyWindow(window);
 }
@@ -194,4 +202,5 @@ LRESULT CALLBACK HoverBarWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM l
     }
 }
 
+#endif
 } // namespace qg

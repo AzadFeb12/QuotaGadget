@@ -1,14 +1,20 @@
 #pragma once
 #include "core/Error.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <winhttp.h>
+#elif defined(__APPLE__)
+#include <cstdint>
+#include <mutex>
+#endif
 #include <atomic>
 #include <stdexcept>
 #include <utility>
 
 namespace qg {
 
+#ifdef _WIN32
 template <class T, auto Close, bool HasInvalidSentinel = false> class UniqueHandle {
 public:
     T value{};
@@ -89,6 +95,43 @@ class SrwLock {
     friend class SrwLockGuard;
     SRWLOCK lock = SRWLOCK_INIT;
 };
+#elif defined(__APPLE__)
+using ULONGLONG = uint64_t;
+uint64_t GetTickCount64() noexcept;
+
+class CancelToken {
+public:
+    CancelToken() = default;
+    bool stop_requested() const noexcept { return flag && flag->load(std::memory_order_acquire); }
+    int event() const noexcept { return reader; }
+    bool wait(unsigned milliseconds) const noexcept;
+
+private:
+    friend class CancelSource;
+    CancelToken(const std::atomic<bool>* flag, int reader) : flag(flag), reader(reader) {}
+    const std::atomic<bool>* flag{};
+    int reader = -1;
+};
+
+class CancelSource {
+public:
+    CancelSource();
+    ~CancelSource();
+    CancelSource(const CancelSource&) = delete;
+    CancelSource& operator=(const CancelSource&) = delete;
+    CancelToken token() const noexcept { return CancelToken(&cancelled, signal[0]); }
+    void requestStop() noexcept;
+
+private:
+    std::atomic<bool> cancelled{};
+    int signal[2]{-1, -1};
+};
+
+class SrwLock {
+    friend class SrwLockGuard;
+    std::mutex lock;
+};
+#endif
 
 class SrwLockGuard {
     SrwLock* owner{};

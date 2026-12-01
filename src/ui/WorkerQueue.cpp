@@ -50,6 +50,11 @@ void executeTask(CliUpdateTaskResult& task, CancelToken stop) {
 
 } // namespace
 
+#ifdef __APPLE__
+void executeWorkerTask(WorkerResult& result, CancelToken stop) {
+    std::visit([&](auto& task) { executeTask(task, stop); }, result);
+}
+#else
 struct WorkerQueue::Job {
     HWND window;
     WorkerResult payload;
@@ -126,4 +131,5 @@ std::optional<WorkerResult> WorkerQueue::finish(LPARAM message) {
     return std::optional<WorkerResult>(std::in_place, std::move(completed->payload));
 }
 
+#endif
 } // namespace qg

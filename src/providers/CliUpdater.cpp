@@ -4,10 +4,16 @@
 #include <cmath>
 #include <stdexcept>
 #include "CliUpdater.h"
+#ifdef __APPLE__
+#include "mac/ProvidersMac.h"
+#endif
 
 namespace qg {
 
 namespace {
+#ifdef __APPLE__
+using mac::desktopManaged;
+#else
 bool desktopManaged(const std::wstring& cli) {
     const auto path = normalizeFullPath(cli);
     for (auto root : {provider::under(L"LOCALAPPDATA", L"OpenAI/Codex"), provider::under(L"APPDATA", L"Claude")}) {
@@ -20,6 +26,7 @@ bool desktopManaged(const std::wstring& cli) {
     }
     return false;
 }
+#endif
 cliUpdate::CliUpdateResult updateCli(ProviderKind provider, CancelToken stop, bool (*busy)(ProviderKind)) {
     using cliUpdate::CliUpdateStatus;
     const auto cli = provider::findProviderCli(provider);

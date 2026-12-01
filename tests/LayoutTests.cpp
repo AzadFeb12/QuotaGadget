@@ -106,6 +106,7 @@ void savedResetBadgeTests() {
 }
 
 void hoverBarLayoutTests() {
+#ifdef _WIN32
     constexpr RECT work{-1920, -100, 0, 900};
     const auto above = placeHoverBarRect({-170, -74, -14, 60}, work, 76, 26);
     const RECT expectedAbove{-90, -100, -14, -74};
@@ -121,6 +122,7 @@ void hoverBarLayoutTests() {
     require(left.rect.left == work.left && right.rect.right == work.right &&
                 tall.below && tall.rect.bottom == work.bottom,
             "placement clamps both horizontal edges and stays inside a work area with a tall card");
+#endif
     for (bool below : {false, true}) {
         const auto bar = makeHoverBarLayout(below, below, 57, Action::ToggleCompact);
         const float pillY = below ? 4.0f : 0.0f;
@@ -169,7 +171,12 @@ void layoutTests() {
     require(layout.hit(27, 88).index == 0 && layout.hit(27, 128).index == 1 && layout.cards.size() == 2 &&
                 layout.cards[1].y - layout.cards[0].y == ReorderState::pitch,
             "Settings exposes consecutive resting slots in config order");
-    require(layout.hit(253, 300).action != Action::Remove && hasAction(layout, Action::AlwaysOnTop) &&
+    require(layout.hit(253, 300).action != Action::Remove &&
+#ifdef __APPLE__
+                !hasAction(layout, Action::AlwaysOnTop) &&
+#else
+                hasAction(layout, Action::AlwaysOnTop) &&
+#endif
                 hasAction(layout, Action::StartWithWindows) && hasAction(layout, Action::ThemeAuto) &&
                 hasAction(layout, Action::ThemeDark) && hasAction(layout, Action::ThemeLight),
             "Settings prefers distinct control hit regions");

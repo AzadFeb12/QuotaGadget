@@ -1,0 +1,273 @@
+#include "RendererMac.h"
+#include "ui/HoverBarWindow.h"
+#import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
+#import <ImageIO/ImageIO.h>
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <numbers>
+#include <stdexcept>
+
+namespace qg {
+namespace {
+
+template<class T> auto owned(T value) {
+    return std::unique_ptr<std::remove_pointer_t<T>, decltype(&CFRelease)>(value, &CFRelease);
+}
+
+CGRect bounds(Rect r) { return CGRectMake(r.x, r.y, r.w, r.h); }
+
+void fillRounded(CGContextRef context, CGRect rect, CGFloat radius) {
+    if (CGRectIsEmpty(rect)) return;
+    if (radius == 0) {
+        CGContextFillRect(context, rect);
+        return;
+    }
+    radius = std::min({radius, rect.size.width / 2, rect.size.height / 2});
+    auto path = owned(CGPathCreateWithRoundedRect(rect, radius, radius, nullptr));
+    CGContextAddPath(context, path.get());
+    CGContextFillPath(context);
+}
+
+void ink(CGContextRef context, Ink color, bool light, bool opaque = false) {
+    const auto c = paletteColor(color, light);
+    CGContextSetRGBFillColor(context, c.r, c.g, c.b, opaque ? 1 : c.a);
+    CGContextSetRGBStrokeColor(context, c.r, c.g, c.b, opaque ? 1 : c.a);
+}
+
+void rgb(CGContextRef context, uint32_t color) {
+    const CGFloat r = ((color >> 16) & 255) / 255.0, g = ((color >> 8) & 255) / 255.0, b = (color & 255) / 255.0;
+    CGContextSetRGBFillColor(context, r, g, b, 1);
+    CGContextSetRGBStrokeColor(context, r, g, b, 1);
+}
+
+NSAttributedString* attributed(const Item& item) {
+    NSString* text = [[NSString alloc] initWithBytes:item.text.data() length:item.text.size() * sizeof(wchar_t)
+                                            encoding:NSUTF32LittleEndianStringEncoding];
+    const auto weight = item.bold ? NSFontWeightSemibold : NSFontWeightRegular;
+    NSFont* font = item.mono ? [NSFont monospacedSystemFontOfSize:item.size weight:weight]
+                             : [NSFont monospacedDigitSystemFontOfSize:item.size weight:weight];
+    NSMutableParagraphStyle* paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineBreakMode = item.wrap ? NSLineBreakByCharWrapping : NSLineBreakByClipping;
+    paragraph.alignment = item.align == Align::Center ? NSTextAlignmentCenter
+                         : item.align == Align::Right ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    return [[NSAttributedString alloc] initWithString:text ?: @""
+                                          attributes:@{NSFontAttributeName: font,
+                                                       NSParagraphStyleAttributeName: paragraph,
+                                                       (__bridge NSString*)kCTForegroundColorFromContextAttributeName: @YES}];
+}
+
+CGSize frameSize(CTFramesetterRef framesetter, CGFloat width) {
+    return CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRangeMake(0, 0), nullptr,
+                                                       CGSizeMake(width, CGFLOAT_MAX), nullptr);
+}
+
+void drawText(CGContextRef context, const Item& item) {
+    if (item.text.empty() || item.rect.w <= 0 || item.rect.h <= 0) return;
+    auto text = attributed(item);
+    auto string = (__bridge CFAttributedStringRef)text;
+    CGContextClipToRect(context, bounds(item.rect));
+    CGContextTranslateCTM(context, item.rect.x, item.rect.y + item.rect.h);
+    CGContextScaleCTM(context, 1, -1);
+    CGContextSetTextMatrix(context, CGAffineTransformIdentity);
+    if (item.wrap) {
+        auto setter = owned(CTFramesetterCreateWithAttributedString(string));
+        const auto height = std::ceil(frameSize(setter.get(), item.rect.w).height) + 1;
+        auto path = owned(CGPathCreateWithRect(CGRectMake(0, (item.rect.h - height) / 2, item.rect.w, height), nullptr));
+        auto frame = owned(CTFramesetterCreateFrame(setter.get(), CFRangeMake(0, 0), path.get(), nullptr));
+        CTFrameDraw(frame.get(), context);
+        return;
+    }
+    auto line = owned(CTLineCreateWithAttributedString(string));
+    if (CTLineGetTypographicBounds(line.get(), nullptr, nullptr, nullptr) > item.rect.w) {
+        NSAttributedString* token = [[NSAttributedString alloc] initWithString:@"…"
+                                         attributes:[text attributesAtIndex:0 effectiveRange:nullptr]];
+        auto ellipsis = owned(CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)token));
+        line.reset(CTLineCreateTruncatedLine(line.get(), item.rect.w, kCTLineTruncationEnd, ellipsis.get()));
+        if (!line) return;
+    }
+    CGFloat ascent, descent;
+    CTLineGetTypographicBounds(line.get(), &ascent, &descent, nullptr);
+    const CGFloat align = item.align == Align::Left ? 0 : item.align == Align::Right ? 1 : .5;
+    const auto x = CTLineGetPenOffsetForFlush(line.get(), align, item.rect.w);
+    CGContextSetTextPosition(context, x, (item.rect.h - ascent + descent) / 2);
+    CTLineDraw(line.get(), context);
+}
+
+NSArray* loadIcons() {
+    NSMutableArray* icons = [NSMutableArray array];
+    NSBundle* bundle = NSBundle.mainBundle;
+    for (NSString* name in @[@"Codex", @"Claude", @"Antigravity"]) {
+        NSURL* url = [bundle URLForResource:name withExtension:@"png"];
+        if (!url && ![bundle.bundlePath.pathExtension isEqualToString:@"app"]) {
+            // The command-line preview target runs from the source tree.
+            NSString* file = [@"resources/Assets" stringByAppendingPathComponent:[name stringByAppendingPathExtension:@"png"]];
+            url = [NSURL fileURLWithPath:file];
+        }
+        auto source = owned(url ? CGImageSourceCreateWithURL((__bridge CFURLRef)url, nullptr) : nullptr);
+        CGImageRef image = source ? CGImageSourceCreateImageAtIndex(source.get(), 0, nullptr) : nullptr;
+        if (!image) throw std::runtime_error("Could not load a bundled provider PNG");
+        [icons addObject:CFBridgingRelease(image)];
+    }
+    return [icons copy];
+}
+
+void drawIcon(CGContextRef context, const Item& item) {
+    static NSArray* const images = loadIcons();
+    auto image = (__bridge CGImageRef)images[item.mark == Mark::Codex ? 0 : item.mark == Mark::Claude ? 1 : 2];
+    auto rect = bounds(item.rect);
+    CGContextTranslateCTM(context, rect.origin.x, CGRectGetMaxY(rect));
+    CGContextScaleCTM(context, 1, -1);
+    rect.origin = CGPointZero;
+    CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+    if (item.mark == Mark::Codex) {
+        // Tint the provider's RGBA artwork by its alpha within an isolated layer.
+        CGContextBeginTransparencyLayerWithRect(context, rect, nullptr);
+        CGContextDrawImage(context, rect, image);
+        CGContextSetBlendMode(context, kCGBlendModeSourceIn);
+        CGContextFillRect(context, rect);
+        CGContextEndTransparencyLayer(context);
+    } else {
+        CGContextDrawImage(context, rect, image);
+    }
+}
+
+void drawGlyph(CGContextRef context, const Item& item) {
+    const auto rect = bounds(item.rect);
+    CGContextTranslateCTM(context, CGRectGetMidX(rect), CGRectGetMidY(rect));
+    CGContextRotateCTM(context, item.angle * std::numbers::pi / 180);
+    CGContextSetLineCap(context, kCGLineCapRound);
+    CGContextSetLineJoin(context, kCGLineJoinRound);
+    CGContextSetLineWidth(context, 1.5);
+    switch (item.mark) {
+    case Mark::Close:
+        CGContextMoveToPoint(context, -3, -3);
+        CGContextAddLineToPoint(context, 3, 3);
+        CGContextMoveToPoint(context, -3, 3);
+        CGContextAddLineToPoint(context, 3, -3);
+        break;
+    case Mark::Collapse:
+    case Mark::Expand: {
+        const CGFloat rise = item.mark == Mark::Collapse ? 2.4 : -2.4;
+        CGContextMoveToPoint(context, -4, rise);
+        CGContextAddLineToPoint(context, 0, -rise);
+        CGContextAddLineToPoint(context, 4, rise);
+        break;
+    }
+    case Mark::Grip:
+        for (auto x : {-2, 2})
+            for (auto y : {-4, 0, 4}) CGContextFillEllipseInRect(context, CGRectMake(x - 1, y - 1, 2, 2));
+        return;
+    case Mark::Refresh:
+        CGContextAddArc(context, 0, 0, 5.4, .55, 2 * std::numbers::pi - .52, false);
+        CGContextMoveToPoint(context, 4.9, -5.9);
+        CGContextAddLineToPoint(context, 4.9, -2.1);
+        CGContextAddLineToPoint(context, 1.1, -2.1);
+        break;
+    case Mark::Gear:
+        for (int i = 0; i < 32; ++i) {
+            const auto a = i * std::numbers::pi / 16;
+            const auto r = (i % 4 == 1 || i % 4 == 2) ? 6.6 : 5.1;
+            if (i == 0) CGContextMoveToPoint(context, r, 0);
+            else CGContextAddLineToPoint(context, r * std::cos(a), r * std::sin(a));
+        }
+        CGContextClosePath(context);
+        CGContextAddEllipseInRect(context, CGRectMake(-2.2, -2.2, 4.4, 4.4));
+        break;
+    default:
+        return;
+    }
+    CGContextStrokePath(context);
+}
+
+void drawArc(CGContextRef context, const Item& item, bool light) {
+    const auto rect = bounds(item.rect);
+    const auto start = item.angle * std::numbers::pi / 180, sweep = item.sweep * std::numbers::pi / 180;
+    if (sweep == 0 || item.radius <= 0) return;
+    CGContextTranslateCTM(context, CGRectGetMidX(rect), CGRectGetMidY(rect));
+    CGContextSetLineWidth(context, item.size);
+    CGContextSetLineCap(context, kCGLineCapRound);
+    if (light) CGContextSetRGBStrokeColor(context, 15.0 / 255, 23.0 / 255, 42.0 / 255, .12);
+    else rgb(context, 0x545463);
+    auto stroke = [&](double a, double b) {
+        CGContextAddArc(context, 0, 0, item.radius, start + sweep * a, start + sweep * b, sweep < 0);
+        CGContextStrokePath(context);
+    };
+    stroke(0, 1);
+    // Overlapping round-ended sections follow the quota ramp around the ring in either direction.
+    const auto steps = static_cast<int>(std::ceil(std::abs(sweep) * item.radius * item.fraction));
+    for (int i = 0; i < steps; ++i) {
+        const auto a = item.fraction * i / steps, b = item.fraction * (i + 1) / steps;
+        rgb(context, quotaGradient(light, (a + b) / 2, true));
+        stroke(a, b);
+    }
+}
+
+} // namespace
+
+CGSize measureMacText(const Item& item, float width) {
+    auto text = attributed(item);
+    auto setter = owned(CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text));
+    return frameSize(setter.get(), width);
+}
+
+void drawLayout(CGContextRef context, const Layout& layout) {
+    CGContextSaveGState(context);
+    if (layout.glass) {
+        ink(context, Ink::Glass, layout.light);
+        fillRounded(context, CGRectMake(0, 0, layout.width, layout.height), layout.cornerRadius);
+    }
+    for (const auto& item : layout.items) {
+        if (item.clipped && !CGRectIntersectsRect(bounds(item.rect), bounds(layout.viewport))) continue;
+        CGContextSaveGState(context);
+        if (item.clipped) CGContextClipToRect(context, bounds(layout.viewport));
+        CGContextSetAlpha(context, item.opacity);
+        if (item.rgb) rgb(context, *item.rgb);
+        else ink(context, item.ink, layout.light);
+        switch (item.mark) {
+        case Mark::Box:
+            fillRounded(context, bounds(item.rect), item.radius);
+            break;
+        case Mark::Shadow: {
+            auto shadow = owned(CGColorCreateGenericRGB(0, 0, 0, layout.light ? .18 : .36));
+            CGContextSetShadowWithColor(context, CGSizeMake(0, 2), 4, shadow.get());
+            ink(context, Ink::Glass, layout.light, true);
+            fillRounded(context, bounds(item.rect), item.radius);
+            break;
+        }
+        case Mark::Arc:
+            drawArc(context, item, layout.light);
+            break;
+        case Mark::Text:
+            drawText(context, item);
+            break;
+        case Mark::Codex:
+        case Mark::Claude:
+        case Mark::Antigravity:
+            drawIcon(context, item);
+            break;
+        default:
+            drawGlyph(context, item);
+            break;
+        }
+        CGContextRestoreGState(context);
+    }
+    CGContextRestoreGState(context);
+}
+
+Layout makeMacHoverBarLayout(bool light, bool compact, float spin, Action hovered) {
+    auto bar = makeHoverBarLayout(light, false, spin, hovered);
+    if (compact) {
+        for (auto& item : bar.items) if (item.mark == Mark::Collapse) item.mark = Mark::Expand;
+        for (auto& region : bar.regions) if (region.hit.action == Action::ToggleCompact) region.hit.tip = L"Expand";
+    }
+    return bar;
+}
+
+std::array<MenuItem, 4> macQuickMenu(bool compact) {
+    return {{{Action::Refresh, L"Refresh now"}, {Action::ToggleCompact, L"Compact mode", compact},
+             {Action::Settings, L"Settings…"}, {Action::Quit, L"Quit", false, true}}};
+}
+
+} // namespace qg

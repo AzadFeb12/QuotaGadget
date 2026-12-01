@@ -4,7 +4,9 @@
 #include "platform/Handles.h"
 #include <algorithm>
 #include <chrono>
+#ifdef _WIN32
 #include <objbase.h>
+#endif
 #include <thread>
 #include <filesystem>
 
@@ -21,10 +23,14 @@ void require(bool condition, const char* message) {
 struct Fixture {
     fs::path root;
     Fixture() {
+#ifdef _WIN32
         GUID id{};
         wchar_t name[40]{};
         require(SUCCEEDED(CoCreateGuid(&id)) && StringFromGUID2(id, name, 40), "create fixture ID");
         root = fs::temp_directory_path() / (std::wstring(L"quota-updater-") + name);
+#else
+        root = fs::canonical(fs::temp_directory_path()) / wideToUtf8(randomPathId());
+#endif
         fs::create_directory(root);
     }
     ~Fixture() {
@@ -34,9 +40,10 @@ struct Fixture {
     void write(const fs::path& relative, std::string_view data) const {
         auto file = root / relative;
         fs::create_directories(file.parent_path());
-        writeFileAtomic(file, data);
+        writeFileAtomic(file.wstring(), data);
     }
 };
+#ifdef _WIN32
 struct Env {
     const wchar_t* key;
     std::wstring saved;
@@ -58,6 +65,7 @@ int busyChecks{};
 bool busyOnSecondCheck(ProviderKind) {
     return ++busyChecks == 2;
 }
+#endif
 } // namespace
 
 void cliVersionTests() {
@@ -151,6 +159,7 @@ void cliScheduleTests() {
     require(recent.due() == now + interval, "clean full pass schedules next check in twelve hours");
 }
 
+#ifdef _WIN32
 void cliUpdateCommandTests() {
     Fixture fixture;
     Env path(L"PATH", fixture.root), local(L"LOCALAPPDATA", fixture.root / L"Local"),
@@ -205,9 +214,10 @@ void cliUpdateCommandTests() {
     require(run(agy, {}, neverBusy)[2].status == CliUpdateStatus::Failed, "nonzero updater exit is a failure");
 }
 
+#endif
 void cliSettingsTests() {
     Fixture fixture;
-    const auto file = fixture.root / L"config.json";
+    const auto file = (fixture.root / L"config.json").wstring();
     auto config = loadConfigFile(file);
     require(config.autoUpdateClis && !config.lastCliUpdateUtc, "default updater settings");
     config.autoUpdateClis = false;

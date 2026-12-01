@@ -1,12 +1,17 @@
+#ifdef _WIN32
 #include "GadgetWindow.h"
-#include "core/Scheduler.h"
 #include <windowsx.h>
+#else
+#include "Layout.h"
+#endif
+#include "core/Scheduler.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
 
 namespace qg {
 
+#ifdef _WIN32
 int GadgetWindow::pixels(float dip) const {
     return static_cast<int>(std::lround(dip * dpi / 96.0f));
 }
@@ -55,6 +60,7 @@ void GadgetWindow::theme() {
     lightTray = systemUsesLightTheme(L"SystemUsesLightTheme");
     applyFramelessChrome(hwnd, view.light);
 }
+#endif
 std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now) {
     std::wstring result = L"Quota";
     for (size_t i = 0; i < rows.size() && result.size() < 127; ++i) {
@@ -76,7 +82,12 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now)
         });
         if (next) {
             tm local{};
+#ifdef _WIN32
             if (localtime_s(&local, &next) == 0) {
+#else
+            const time_t seconds = next;
+            if (localtime_r(&seconds, &local)) {
+#endif
                 wchar_t stamp[32];
                 if (wcsftime(stamp, 32, L"%a %H:%M", &local)) {
                     result += L"· ";
@@ -87,6 +98,7 @@ std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now)
     }
     return result.substr(0, 127);
 }
+#ifdef _WIN32
 void GadgetWindow::updateTray() {
     if (options.noTray || closing) return;
     tray.update(hwnd, dpi, trayEvent, lightTray, formatTraySummary(config.rows, view.now).c_str());
@@ -125,4 +137,5 @@ void GadgetWindow::widgetMenu(POINT point) {
     menu.show(hwnd, point, false, view.light, buildWidgetContextMenu(config.compact));
 }
 
+#endif
 } // namespace qg
