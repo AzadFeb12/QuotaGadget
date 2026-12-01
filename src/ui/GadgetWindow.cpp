@@ -30,6 +30,12 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
     case WM_ERASEBKGND:
         return 1;
+    case WM_NCHITTEST: {
+        if (layout.height <= 0) break;
+        POINT point{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ScreenToClient(hwnd, &point);
+        return layout.acceptsPointer(dips(point.x), dips(point.y)) ? HTCLIENT : HTTRANSPARENT;
+    }
     case WM_PAINT: {
         PAINTSTRUCT ps{};
         BeginPaint(hwnd, &ps);
@@ -72,10 +78,13 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DPICHANGED: {
         dpi = HIWORD(wp);
-        auto* suggested = reinterpret_cast<RECT*>(lp);
-        SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        arrange();
+        if (!captured) {
+            auto* suggested = reinterpret_cast<RECT*>(lp);
+            if (hoverOffsetPx) hoverOffsetPx = pixels(normalHoverBand);
+            SetWindowPos(hwnd, nullptr, suggested->left, suggested->top, 0, 0,
+                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW);
+        }
+        arrange(true);
         updateTray();
         return 0;
     }
@@ -97,9 +106,14 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_LBUTTONDOWN:
         clearTip();
+        start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+        ClientToScreen(hwnd, &start);
         if (!view.hovered && showsHoverControls()) {
             view.hovered = true;
             arrange();
+            POINT point = start;
+            ScreenToClient(hwnd, &point);
+            lp = MAKELPARAM(point.x, point.y);
         }
         pressed = hit(lp);
         captured = true;
@@ -107,9 +121,8 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
             grabOffset =
                 dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - view.reorder.offset(pressed.index);
-        start = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-        ClientToScreen(hwnd, &start);
         GetWindowRect(hwnd, &atPress);
+        atPress.top += hoverOffsetPx;
         SetCapture(hwnd);
         return 0;
     case WM_CONTEXTMENU:
@@ -118,7 +131,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (point.x == -1 && point.y == -1) {
                 RECT bounds{};
                 GetWindowRect(hwnd, &bounds);
-                point = {bounds.left + pixels(12), bounds.top + pixels(12)};
+                point = {bounds.left + pixels(12), bounds.top + hoverOffsetPx + pixels(12)};
             }
             widgetMenu(point);
         }
@@ -137,12 +150,19 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_MOUSEHOVER:
         if (!menu.visible()) hover(lp);
         return 0;
-    case WM_MOUSELEAVE:
+    case WM_MOUSELEAVE: {
         clearTip();
         if (captured) return 0;
+        POINT point{};
+        if (view.hovered && showsHoverControls() && GetCursorPos(&point) && WindowFromPoint(point) == hwnd) {
+            TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE | TME_HOVER, hwnd, HOVER_DEFAULT};
+            TrackMouseEvent(&track);
+            return 0;
+        }
         view.hovered = false;
         if (showsHoverControls()) arrange();
         return 0;
+    }
     case WM_LBUTTONUP:
         mouseUp(lp);
         return 0;

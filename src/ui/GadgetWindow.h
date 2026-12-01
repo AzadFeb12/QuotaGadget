@@ -48,6 +48,7 @@ private:
     bool animating = false;
     float grabOffset = 0;
     UINT dpi = 96;
+    int hoverOffsetPx = 0;
     WorkerQueue jobs;
 
     bool save();
@@ -58,6 +59,7 @@ private:
     float dips(int px) const;
     Hit hit(LPARAM) const;
     void arrange(bool transition = false);
+    void updateHoverRegion(int width, int height, int cardHeight);
     void theme();
     void updateTray();
     void visibility(bool);

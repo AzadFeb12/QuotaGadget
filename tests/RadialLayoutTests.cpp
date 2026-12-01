@@ -117,6 +117,29 @@ void renderedInkContrast(bool light) {
     for (int p = 0; p <= 100; ++p)
         require(contrast(glass, quotaGradient(light, static_cast<float>(p) / 100)) >= 4.5,
                 "percentage ink meets 4.5:1 on composited preview glass");
+
+    view.face = Face::Gadget;
+    config.rows.front().quota.windows = {{"5h", 14, 3600}, {"Week", 34, 86400}};
+    constexpr int band = 33; // The 26-DIP band rounds to 33 pixels at 125% scaling.
+    constexpr int width = 195, height = 200, stride = width * 4;
+    target->SetDpi(120, 120);
+    const auto pixels = [&](int top) {
+        const auto current = makeLayout(config, view, band / 1.25f);
+        target->BeginDraw();
+        target->Clear(D2D1::ColorF(0, 0.f));
+        const auto drawn = renderer.draw(target.Get(), current);
+        require(SUCCEEDED(target->EndDraw()) && SUCCEEDED(drawn), "draw radial card at fractional DPI");
+        const WICRect crop{0, top, width, height};
+        std::vector<BYTE> data(stride * height);
+        require(SUCCEEDED(bitmap->CopyPixels(&crop, stride, static_cast<UINT>(data.size()), data.data())),
+                "read exact radial card pixels");
+        return data;
+    };
+    const auto idlePixels = pixels(0);
+    view.hovered = true;
+    require(idlePixels == pixels(band), "hover leaves every rendered card pixel unchanged at 125% scaling");
+    view.hoverBelow = true;
+    require(idlePixels == pixels(0), "flipping below leaves every rendered card pixel unchanged at 125% scaling");
 }
 } // namespace
 void radialLayoutTests() {
@@ -204,20 +227,20 @@ void radialLayoutTests() {
             "account identity and absolute reset timestamp");
     view.hovered = true;
     const auto hovered = makeLayout(cfg, view);
-    require(hovered.width == layout.width && hovered.height == layout.height + 16 &&
+    require(hovered.width == layout.width && hovered.height == layout.height + normalHoverBand &&
                 hovered.items.size() == layout.items.size() + 4,
-            "hover controls overlay unchanged geometry");
+            "hover adds a separate toolbar band");
     for (const auto& control : hovered.regions) {
         if (control.hit.action == Action::Detail) continue;
         const float x = control.rect.x + control.rect.w / 2, y = control.rect.y + control.rect.h / 2;
-        require(control.rect.y + control.rect.h <= hovered.viewport.y &&
+        require(control.rect.y + control.rect.h <= hovered.hoverTopInset + hovered.viewport.y &&
                     hovered.hit(x, y).action == control.hit.action &&
                     !hovered.togglesOnDoubleClick(x, y, view.face),
                 "hover controls have separate hit targets above the rows");
     }
-    require(layout.hit(90, 8).action == Action::Surface && hovered.hit(90, 15).action == Action::Refresh &&
-                hovered.hit(112, 15).action == Action::ToggleCompact && hovered.hit(112, 15).tip == L"Compact" &&
-                hovered.hit(134, 15).action == Action::Settings,
+    require(layout.hit(90, 8).action == Action::Surface && hovered.hit(96, 11).action == Action::Refresh &&
+                hovered.hit(118, 11).action == Action::ToggleCompact && hovered.hit(118, 11).tip == L"Compact" &&
+                hovered.hit(140, 11).action == Action::Settings,
             "only hovering reveals the three normal controls");
     require(hovered.togglesOnDoubleClick(27, icons.back().rect.y + 24, view.face) &&
                 layout.togglesOnDoubleClick(135, 15, view.face) &&
@@ -226,8 +249,11 @@ void radialLayoutTests() {
     view.maxHeight = 100;
     view.scroll = 9999;
     const auto scrolled = makeLayout(cfg, view);
-    require(scrolled.height == 100 && scrolled.scroll == scrolled.maxScroll && scrolled.hit(27, 77).index == 3 &&
-                scrolled.hit(90, 15).action == Action::Refresh,
+    view.hovered = false;
+    const auto idleScrolled = makeLayout(cfg, view);
+    require(scrolled.surfaceRect.h == 100 && scrolled.height == 126 && scrolled.scroll == idleScrolled.scroll &&
+                scrolled.scroll == scrolled.maxScroll && scrolled.hit(27, 103).index == 3 &&
+                idleScrolled.hit(27, 77).index == 3 && scrolled.hit(96, 11).action == Action::Refresh,
             "long account lists scroll under stationary hover controls");
 
     cfg.compact = true;

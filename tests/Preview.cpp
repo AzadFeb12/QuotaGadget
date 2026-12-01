@@ -61,8 +61,12 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
         paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
-    target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius),
-                                 backdrop.Get());
+    target->FillRoundedRectangle(rounded(layout.cardBounds(), layout.cornerRadius), backdrop.Get());
+    if (layout.hoverRect.w > 0) {
+        for (const auto& item : layout.items)
+            if (item.mark == Mark::Box && item.ink == Ink::Glass)
+                target->FillRoundedRectangle(rounded(item.rect, item.radius), backdrop.Get());
+    }
     auto hr = renderer.draw(target.Get(), layout);
     check(target->EndDraw());
     check(hr);
@@ -161,6 +165,11 @@ int renderAllPreviews(const std::wstring& directory) {
                 config.compact = compact;
                 auto name = prefix + (compact ? L"compact.png" : L"radial.png");
                 savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, name));
+                if (!compact) {
+                    view.hovered = true;
+                    savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"radial-hover.png"));
+                    view.hovered = false;
+                }
             }
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;

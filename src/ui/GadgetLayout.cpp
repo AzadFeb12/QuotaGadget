@@ -9,14 +9,27 @@ bool Rect::contains(float px, float py) const {
     return px >= x && py >= y && px < x + w && py < y + h;
 }
 
+Rect Layout::cardBounds() const {
+    if (surfaceRect.w > 0 && surfaceRect.h > 0) return surfaceRect;
+    return {0, 0, width, height};
+}
+
+bool Layout::acceptsPointer(float x, float y) const {
+    return cardBounds().contains(x, y) || hoverRect.contains(x, y);
+}
+
 Hit Layout::hit(float x, float y) const {
-    for (auto it = regions.rbegin(); it != regions.rend(); ++it)
-        if ((!it->clipped || viewport.contains(x, y)) && it->rect.contains(x, y)) return it->hit;
+    const float contentY = y - hoverTopInset;
+    for (auto it = regions.rbegin(); it != regions.rend(); ++it) {
+        if (it->clipped ? viewport.contains(x, contentY) && it->rect.contains(x, contentY)
+                        : it->rect.contains(x, y))
+            return it->hit;
+    }
     return {};
 }
 
 bool Layout::togglesOnDoubleClick(float x, float y, Face face) const {
-    if (face != Face::Gadget || !Rect{0, 0, width, height}.contains(x, y)) return false;
+    if (face != Face::Gadget || !cardBounds().contains(x, y)) return false;
     const auto action = hit(x, y).action;
     return action == Action::Surface || action == Action::Detail;
 }
@@ -89,10 +102,10 @@ struct GadgetBuilder : Builder {
         const float inset = (gauge.w - icon) / 2;
         add(providerMark(provider), {gauge.x + inset, gauge.y + inset, icon, icon});
     }
-    void normal() {
+    void normal(float hoverBand) {
         out.width = 156;
         clipped = true;
-        const float firstRow = v.hovered ? 28.0f : 12.0f;
+        constexpr float firstRow = 12.0f;
         float y = firstRow;
         for (size_t i = 0; i < cfg.rows.size(); ++i) {
             if (i > 0) {
@@ -149,13 +162,22 @@ struct GadgetBuilder : Builder {
             y += 28;
         }
         vertical(firstRow, y + 12);
+        const float cardHeight = out.height;
+        out.surfaceRect = {0, 0, out.width, cardHeight};
         clipped = false;
-        if (v.hovered) {
-            box({77, 4, 70, 21}, Ink::Tonal, 10.5f);
-            control({79, 4, 22, 21}, Mark::Refresh, Action::Refresh, L"Refresh");
-            control({101, 4, 22, 21}, Mark::Collapse, Action::ToggleCompact, L"Compact");
-            control({123, 4, 22, 21}, Mark::Gear, Action::Settings, L"Settings");
+        if (!v.hovered) return;
+        out.height += hoverBand;
+        if (!v.hoverBelow) {
+            out.hoverTopInset = hoverBand;
+            out.surfaceRect.y = hoverBand;
         }
+        const float bandY = v.hoverBelow ? cardHeight : 0.0f;
+        const float pillY = bandY + (v.hoverBelow ? 4.0f : 0.0f);
+        out.hoverRect = {80, bandY, 76, hoverBand};
+        box({80, pillY, 76, 22}, Ink::Glass, 11);
+        control({85, pillY, 22, 22}, Mark::Refresh, Action::Refresh, L"Refresh");
+        control({107, pillY, 22, 22}, Mark::Collapse, Action::ToggleCompact, L"Compact");
+        control({129, pillY, 22, 22}, Mark::Gear, Action::Settings, L"Settings");
     }
     void compact() {
         constexpr float pitch = 61;
@@ -272,13 +294,13 @@ MenuItems buildWidgetContextMenu(bool compact) {
     return buildTrayContextMenu(true, compact);
 }
 
-Layout makeLayout(const AppConfig& config, const View& view) {
+Layout makeLayout(const AppConfig& config, const View& view, float hoverBand) {
     if (view.face == Face::Settings) return makeSettingsLayout(config, view);
     GadgetBuilder builder(config, view);
     if (config.compact)
         builder.compact();
     else
-        builder.normal();
+        builder.normal(hoverBand);
     return std::move(builder.out);
 }
 

@@ -155,7 +155,7 @@ struct Renderer::State {
         check(layout->SetTypography(numbers.Get(), {0, length}));
         return layout;
     }
-    void label(const Item& e) {
+    void label(const Item& e, float y) {
         if (e.text.empty() || e.rect.w <= 0 || e.rect.h <= 0) return;
         const FontKey key{e.size, e.bold, e.align, e.mono};
         const auto stored = std::find_if(texts.begin(), texts.end(), [&](const CachedResource& entry) {
@@ -169,7 +169,7 @@ struct Renderer::State {
             layout = created.Get();
             texts.push_back({key, e.rect.w, e.rect.h, e.wrap, 0, 0, e.text, std::move(created)});
         }
-        target->DrawTextLayout({e.rect.x, e.rect.y}, layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
+        target->DrawTextLayout({e.rect.x, y}, layout, brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
     void icon(const Item& e, bool light) {
         int id = e.mark == Mark::Codex         ? 201
@@ -232,18 +232,26 @@ struct Renderer::State {
     void paint(const Layout& layout) {
         const bool light = layout.light;
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-        Rect full{0, 0, layout.width, layout.height};
+        auto card = layout.cardBounds();
+        const bool offset = layout.hoverTopInset > 0;
+        const auto translation = D2D1::Matrix3x2F::Translation(0, layout.hoverTopInset);
+        if (offset) {
+            card.y = 0;
+            target->SetTransform(translation);
+        }
         brush->SetOpacity(1);
         brush->SetColor(paletteColor(Ink::Glass, light));
-        target->FillRoundedRectangle(rounded(full, layout.cornerRadius), brush.Get());
+        target->FillRoundedRectangle(rounded(card, layout.cornerRadius), brush.Get());
         bool clipped = false;
         try {
             for (const auto& e : layout.items) {
                 if (e.clipped != clipped) {
                     if (e.clipped)
                         target->PushAxisAlignedClip(bounds(layout.viewport), D2D1_ANTIALIAS_MODE_ALIASED);
-                    else
+                    else {
                         target->PopAxisAlignedClip();
+                        if (offset) target->SetTransform(D2D1::IdentityMatrix());
+                    }
                     clipped = e.clipped;
                 }
                 if (clipped &&
@@ -253,9 +261,14 @@ struct Renderer::State {
                 brush->SetColor(e.rgb ? D2D1::ColorF(*e.rgb) : paletteColor(e.ink, light));
                 brush->SetOpacity(e.opacity);
                 switch (e.mark) {
-                case Mark::Text:
-                    label(e);
+                case Mark::Text: {
+                    const bool translated = offset && clipped;
+                    // DirectWrite snaps text in window coordinates, so supply its absolute origin.
+                    if (translated) target->SetTransform(D2D1::IdentityMatrix());
+                    label(e, e.rect.y + (translated ? layout.hoverTopInset : 0));
+                    if (translated) target->SetTransform(translation);
                     break;
+                }
                 case Mark::Arc:
                     drawArc(target.Get(), e, light);
                     break;
@@ -279,9 +292,13 @@ struct Renderer::State {
             }
         } catch (...) {
             if (clipped) target->PopAxisAlignedClip();
+            if (offset) target->SetTransform(D2D1::IdentityMatrix());
             throw;
         }
-        if (clipped) target->PopAxisAlignedClip();
+        if (clipped) {
+            target->PopAxisAlignedClip();
+            if (offset) target->SetTransform(D2D1::IdentityMatrix());
+        }
     }
 };
 

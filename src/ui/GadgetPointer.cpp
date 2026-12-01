@@ -8,6 +8,10 @@ void GadgetWindow::releasePointer() {
     captured = false;
     moved = false;
     if (GetCapture() == hwnd) ReleaseCapture();
+    if (view.hovered) {
+        TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
+        TrackMouseEvent(&track);
+    }
 }
 void GadgetWindow::clearTip() {
     tooltip.hide();
@@ -37,7 +41,13 @@ void GadgetWindow::mouseMove(LPARAM lp) {
     if (!captured) {
         if (!view.hovered) {
             view.hovered = true;
-            if (showsHoverControls()) arrange();
+            if (showsHoverControls()) {
+                POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+                ClientToScreen(hwnd, &p);
+                arrange();
+                ScreenToClient(hwnd, &p);
+                lp = MAKELPARAM(p.x, p.y);
+            }
         }
         if (tooltip.visible()) hover(lp);
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
@@ -53,14 +63,14 @@ void GadgetWindow::mouseMove(LPARAM lp) {
         if (!view.reorder.dragging()) view.reorder.begin(config.rows.size(), pressed.index);
         settings.moveRow(dips(GET_Y_LPARAM(lp)));
     } else if (movable(pressed.action)) {
-        SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y, 0, 0,
+        SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y - hoverOffsetPx, 0, 0,
                      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
 void GadgetWindow::mouseUp(LPARAM lp) {
     if (!captured) return;
     Hit released = hit(lp);
-    if (!Rect{0, 0, layout.width, layout.height}.contains(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp))))
+    if (!layout.acceptsPointer(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp))))
         view.hovered = false;
     const bool savePosition = moved && movable(pressed.action);
     if (view.reorder.dragging()) {
@@ -86,7 +96,7 @@ void GadgetWindow::mouseUp(LPARAM lp) {
         GetWindowRect(hwnd, &r);
         double scale = GetDpiForSystem() / 96.0;
         config.left = r.left / scale;
-        config.top = r.top / scale;
+        config.top = (r.top + hoverOffsetPx) / scale;
         save();
     }
 }
