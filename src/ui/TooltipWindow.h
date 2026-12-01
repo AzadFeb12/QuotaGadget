@@ -4,13 +4,17 @@
 
 namespace qg {
 
-POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap);
+enum class TooltipPlacement { SideWing, HorizontalBar, Pointer };
+
+POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap,
+                    TooltipPlacement placement = TooltipPlacement::Pointer);
 Layout makeTooltipLayout(Surface&, std::wstring_view, bool light, float maxWidth, float maxHeight);
 
 class TooltipWindow {
 public:
     ~TooltipWindow();
-    void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text);
+    void show(HWND owner, POINT anchor, UINT dpi, bool light, std::wstring_view text,
+              TooltipPlacement placement = TooltipPlacement::Pointer);
     void hide();
     bool visible() const noexcept { return showing; }
 
@@ -22,6 +26,8 @@ private:
     bool showing = false;
     bool lightTheme = false;
     UINT shownDpi = 0;
+    TooltipPlacement shownPlacement = TooltipPlacement::Pointer;
+    RECT shownOwner{}, shownWork{};
 };
 
 } // namespace qg

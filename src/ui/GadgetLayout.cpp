@@ -132,6 +132,9 @@ struct GadgetBuilder : Builder {
             const bool ag = row.account.provider == ProviderKind::Antigravity;
             const auto windows = primaryWindows(row);
             const float top = y;
+            const bool hovered = static_cast<int>(i) == v.hoveredRow;
+            const auto highlight = out.items.size();
+            if (hovered) box({5, top - 4, out.width - 10, 0}, Ink::Tonal, 9);
             gaugeIcon(row.account.provider, windows, {11, y, 38, 38}, 4, 16, row.quota.savedResets);
             if (windows.five && windows.week) {
                 radialValue(*windows.five, L"5h", y);
@@ -171,13 +174,16 @@ struct GadgetBuilder : Builder {
                     y += 19;
                 });
             }
-            region({0, top, out.width, y - top}, Action::Detail, {}, static_cast<int>(i));
+            if (hovered) out.items[highlight].rect.h = y - top + 8;
+            const float hitTop = i == 0 ? top : top - 5.5f;
+            const float hitBottom = i + 1 == cfg.rows.size() ? y : y + 5.5f;
+            region({0, hitTop, out.width, hitBottom - hitTop}, Action::Detail, {}, static_cast<int>(i));
         }
         if (cfg.rows.empty()) {
             text({11, y, 134, 28}, L"Add an account in Settings", 11, Ink::SecondaryText);
             y += 28;
         }
-        vertical(firstRow, y + 12);
+        vertical(firstRow - 4, y + 12);
     }
     void compact() {
         constexpr float pitch = 61;
@@ -185,8 +191,8 @@ struct GadgetBuilder : Builder {
         out.width = std::min(content + 34, std::max(95.0f, v.maxWidth));
         out.height = 40;
         out.cornerRadius = out.height / 2;
-        out.viewport = {9, 0, out.width - 34, out.height};
-        out.maxScroll = content - out.viewport.w;
+        out.viewport = {6, 0, out.width - 31, out.height};
+        out.maxScroll = content - (out.width - 34);
         out.scroll = std::clamp(v.scroll, 0.0f, out.maxScroll);
         clipped = true;
         float x = 9 - out.scroll;
@@ -194,6 +200,7 @@ struct GadgetBuilder : Builder {
             if (x + pitch <= out.viewport.x) continue;
             const auto& row = cfg.rows[i];
             const auto windows = primaryWindows(row);
+            if (static_cast<int>(i) == v.hoveredRow) box({x - 3, 4, pitch - 2, 32}, Ink::Tonal, 14);
             gaugeIcon(row.account.provider, windows, {x, 7, 26, 26}, 2.8f, 13, row.quota.savedResets);
             const Rect value{x + 29, 0, 32, out.height};
             if (const auto* primary = windows.week ? windows.week : windows.single())

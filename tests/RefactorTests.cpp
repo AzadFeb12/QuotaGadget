@@ -5,6 +5,7 @@
 #include "ui/TooltipWindow.h"
 #include "providers/ProviderCommon.h"
 #include "ui/WorkerQueue.h"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -15,6 +16,66 @@ namespace {
 
 void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
+}
+
+void tooltipPlacement() {
+    constexpr RECT work{-1000, -50, 0, 750};
+    constexpr LONG gap = 8;
+    constexpr auto side = TooltipPlacement::SideWing;
+    constexpr auto bar = TooltipPlacement::HorizontalBar;
+    const auto check = [&](RECT owner, TooltipPlacement mode, POINT expected, SIZE tip = {220, 80}) {
+        for (const POINT anchor : {POINT{-950, 0}, POINT{-50, 700}}) {
+            const auto origin = tooltipOrigin(owner, work, anchor, tip, gap, mode);
+            require(origin.x == expected.x && origin.y == expected.y &&
+                        origin.x >= work.left && origin.x + tip.cx <= work.right &&
+                        origin.y >= work.top && origin.y + tip.cy <= work.bottom,
+                    "fixed tooltip origin ignores the anchor and stays inside the work area");
+        }
+    };
+    check({-210, 90, -54, 280}, side, {-438, 90});
+    check({-944, 90, -788, 280}, side, {-780, 90});
+    check({-760, 690, -230, 730}, side, {-998, 670}, {230, 80});
+    check({-900, 90, -110, 280}, side, {-900, 288});
+    check({-890, 660, -90, 730}, side, {-310, 572});
+    check({-900, 90, -720, 130}, bar, {-900, 138});
+    check({-238, 90, -58, 130}, bar, {-278, 138});
+    check({-238, 700, -58, 740}, bar, {-278, 612});
+    check({-1040, -55, -860, -15}, bar, {-1000, -7});
+    check({-238, 0, 12, 740}, bar, {-220, -50});
+}
+
+void hoveredAccountRows() {
+    AppConfig config;
+    config.rows = {{{ProviderKind::Codex, {}}, {}},
+                   {{ProviderKind::Antigravity, {}}, {}},
+                   {{ProviderKind::Claude, {}}, {}}};
+    config.rows[1].quota.windows = {{"Gemini Week", 0, 1000}, {"Claude/GPT Week", 0, 1000}};
+    const auto isHighlight = [](const Item& item) { return item.mark == Mark::Box && item.ink == Ink::Tonal; };
+    for (bool compact : {false, true}) {
+        config.compact = compact;
+        View view;
+        const auto idle = makeLayout(config, view);
+        require(std::none_of(idle.items.begin(), idle.items.end(), isHighlight), "idle rows have no hover highlight");
+        for (int row = 0; row < 3; ++row) {
+            view.hoveredRow = row;
+            const auto hovered = makeLayout(config, view);
+            require(hovered.width == idle.width && hovered.height == idle.height &&
+                        hovered.items.size() == idle.items.size() + 1,
+                    "hover adds a single item without resizing the gadget");
+            const auto box = std::find_if(hovered.items.begin(), hovered.items.end(), isHighlight);
+            require(box != hovered.items.end() && box->clipped, "hovered row draws a clipped tonal box");
+            const auto& r = box->rect;
+            const auto& viewport = hovered.viewport;
+            const auto gauge = std::next(box);
+            require(gauge != hovered.items.end() && r.contains(gauge->rect.x, gauge->rect.y) &&
+                        hovered.hit(gauge->rect.x, gauge->rect.y).index == row &&
+                        r.x >= viewport.x && r.y >= viewport.y && r.x + r.w <= viewport.x + viewport.w &&
+                        r.y + r.h <= viewport.y + viewport.h,
+                    "hover highlight is drawn before the selected gauge and fits the viewport");
+            require(compact ? r.h == 32 && box->radius == 14 : r.h == (row == 1 ? 69 : 46) && box->radius == 9,
+                    "hover highlight covers both quota pools in an expanded normal row");
+        }
+    }
 }
 
 LPARAM receiveWorkerMessage(HWND window) {
@@ -115,6 +176,8 @@ void typedWorker() {
 }
 
 void widgetMenuAndTooltips() {
+    tooltipPlacement();
+    hoveredAccountRows();
     Surface surface;
     const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
     const auto measured = makeTooltipLayout(surface, cjk, false, 1000, 200);

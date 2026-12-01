@@ -5,6 +5,7 @@
 #include "platform/FileSystem.h"
 #include <wincodec.h>
 #include <wrl/client.h>
+#include <algorithm>
 #include <cmath>
 #include <ctime>
 
@@ -39,15 +40,16 @@ void writePng(IWICImagingFactory* wic, IWICBitmap* bitmap, const std::wstring& p
     check(encoder->Commit());
 }
 void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring& path,
-                    const Layout* hoverBar = nullptr) {
+                    const Layout* popup = nullptr, D2D1_POINT_2F offset = {}) {
     auto wic = imaging();
     ComPtr<ID2D1Factory> d2d;
     check(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2d.GetAddressOf()));
     ComPtr<IWICBitmap> bitmap;
-    const float barHeight = hoverBar ? hoverBar->height : 0;
-    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(layout.width * 2)),
-                            static_cast<UINT>(std::ceil((layout.height + barHeight) * 2)), GUID_WICPixelFormat32bppPBGRA,
-                            WICBitmapCacheOnLoad, &bitmap));
+    const float x = std::min(0.0f, offset.x), y = std::min(0.0f, offset.y);
+    const float width = std::max(layout.width, popup ? offset.x + popup->width : 0) - x;
+    const float height = std::max(layout.height, popup ? offset.y + popup->height : 0) - y;
+    check(wic->CreateBitmap(static_cast<UINT>(std::ceil(width * 2)), static_cast<UINT>(std::ceil(height * 2)),
+                            GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad, &bitmap));
     check(bitmap->SetResolution(192, 192));
     ComPtr<ID2D1RenderTarget> target;
     check(d2d->CreateWicBitmapRenderTarget(
@@ -62,20 +64,36 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
         paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
-    target->SetTransform(D2D1::Matrix3x2F::Translation(0, barHeight));
+    target->SetTransform(D2D1::Matrix3x2F::Translation(-x, -y));
     target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
     auto hr = renderer.draw(target.Get(), layout);
-    if (SUCCEEDED(hr) && hoverBar) {
-        target->SetTransform(D2D1::Matrix3x2F::Translation(layout.width - hoverBar->width, 0));
-        const auto& pill = hoverBar->items.front();
-        target->FillRoundedRectangle(rounded(pill.rect, pill.radius), backdrop.Get());
-        hr = renderer.draw(target.Get(), *hoverBar);
+    if (SUCCEEDED(hr) && popup) {
+        target->SetTransform(D2D1::Matrix3x2F::Translation(offset.x - x, offset.y - y));
+        const auto shape = popup->glass
+                               ? rounded({0, 0, popup->width, popup->height}, popup->cornerRadius)
+                               : rounded(popup->items.front().rect, popup->items.front().radius);
+        target->FillRoundedRectangle(shape, backdrop.Get());
+        hr = renderer.draw(target.Get(), *popup);
     }
     check(target->EndDraw());
     check(hr);
     renderer.detach();
     target.Reset();
     writePng(wic.Get(), bitmap.Get(), path);
+}
+
+void saveTooltipPreview(Renderer& renderer, Surface& surface, const AppConfig& config, View view,
+                        const std::wstring& path) {
+    view.hoveredRow = 1;
+    const auto card = makeLayout(config, view);
+    const auto popup = makeTooltipLayout(surface, formatAccountTooltip(config.rows[1], view.now), view.light, 1000, 800);
+    const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
+    const LONG x = config.compact ? 200 : 1400, y = 200;
+    const RECT owner{x, y, x + pixels(card.width), y + pixels(card.height)};
+    const auto mode = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+    const auto origin = tooltipOrigin(owner, {0, 0, 2000, 1600}, {}, {pixels(popup.width), pixels(popup.height)},
+                                      pixels(8), mode);
+    savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});
 }
 } // namespace
 
@@ -172,8 +190,11 @@ int renderAllPreviews(const std::wstring& directory) {
                 savePreviewPng(renderer, card, joinPath(directory, name));
                 if (!compact) {
                     const auto bar = makeHoverBarLayout(light, false, 0);
-                    savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar);
+                    savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
+                                   {card.width - bar.width, -bar.height});
                 }
+                const auto tooltipName = prefix + (compact ? L"tooltip-compact.png" : L"tooltip-normal.png");
+                saveTooltipPreview(renderer, menuSurface, config, view, joinPath(directory, tooltipName));
             }
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;

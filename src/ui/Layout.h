@@ -36,6 +36,7 @@ enum class Action {
 struct View {
     Face face = Face::Gadget;
     bool light = false, signingIn = false, hovered = false;
+    int hoveredRow = -1;
     std::wstring status;
     std::wstring cliUpdateStatus;
     bool updatingClis = false, cliUpdateAvailable = true;

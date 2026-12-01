@@ -219,6 +219,13 @@ void radialLayoutTests() {
             "tier and account labels stay in tooltips");
     auto lastTip = layout.hit(27, icons.back().rect.y + 8);
     require(lastTip.action == Action::Detail && lastTip.index == 3, "hit targets the last normal account");
+    for (size_t i = 0; i < dividers.size(); ++i) {
+        const float split = dividers[i].rect.y + .5f;
+        const auto before = layout.hit(27, split - .25f), at = layout.hit(27, split);
+        require(before.action == Action::Detail && before.index == static_cast<int>(i) &&
+                    at.action == Action::Detail && at.index == static_cast<int>(i + 1),
+                "divider midpoint joins adjacent account detail regions without gaps");
+    }
     const auto lastText = formatAccountTooltip(cfg.rows[lastTip.index], view.now);
     require(lastText.find(L"\nsecond@example.test\n") != lastText.npos && lastText.find(L" (") != lastText.npos,
             "account identity and absolute reset timestamp");

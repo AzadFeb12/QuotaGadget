@@ -68,7 +68,8 @@ private:
     void widgetMenu(POINT screenPoint);
     void close();
     void clearTip();
-    void hover(LPARAM);
+    void setHoveredRow(int row);
+    void hover(LPARAM, const Hit&);
     void activate(const Hit&);
     bool showsHoverControls() const;
     void updateHoverBar();

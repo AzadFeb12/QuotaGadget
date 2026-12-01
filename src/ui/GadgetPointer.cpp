@@ -15,16 +15,25 @@ void GadgetWindow::releasePointer() {
 }
 void GadgetWindow::clearTip() {
     tooltip.hide();
+    setHoveredRow(-1);
 }
 
-void GadgetWindow::hover(LPARAM point) {
+void GadgetWindow::setHoveredRow(int row) {
+    if (view.hoveredRow == row) return;
+    view.hoveredRow = row;
+    arrange();
+}
+
+void GadgetWindow::hover(LPARAM point, const Hit& target) {
     if (captured) return;
     POINT anchor{GET_X_LPARAM(point) + pixels(12), GET_Y_LPARAM(point) + pixels(18)};
     ClientToScreen(hwnd, &anchor);
-    const auto target = hit(point);
     if (target.index >= 0 && (target.action == Action::Detail || target.action == Action::ReorderAccount)) {
         const auto& row = config.rows.at(static_cast<size_t>(target.index));
-        tooltip.show(hwnd, anchor, dpi, view.light, formatAccountTooltip(row, view.now));
+        auto placement = TooltipPlacement::Pointer;
+        if (view.face == Face::Gadget && target.action == Action::Detail)
+            placement = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+        tooltip.show(hwnd, anchor, dpi, view.light, formatAccountTooltip(row, view.now), placement);
     } else {
         const auto text = target.action == Action::CliStatus ? cliStatusText(config, view) : target.tip;
         tooltip.show(hwnd, anchor, dpi, view.light, text);
@@ -72,7 +81,9 @@ void GadgetWindow::mouseMove(LPARAM lp) {
         view.hovered = true;
         cancelHoverCheck();
         if (showsHoverControls()) updateHoverBar();
-        if (tooltip.visible()) hover(lp);
+        const auto target = hit(lp);
+        setHoveredRow(view.face == Face::Gadget && target.action == Action::Detail ? target.index : -1);
+        if (tooltip.visible()) hover(lp, target);
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
         if (!tooltip.visible()) track.dwFlags |= TME_HOVER;
         TrackMouseEvent(&track);

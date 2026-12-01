@@ -69,14 +69,16 @@ try {
         [void](New-Item -ItemType Directory -Force $previewDir)
         $previewArgs = '--render-previews "' + $previewDir.TrimEnd('\') + '"'
         Run-Program "$objDir\QuotaGadgetTests.exe" $previewArgs
-        foreach ($name in 'dark-radial','dark-radial-hover','dark-compact','dark-settings','dark-menu',
-                           'light-radial','light-radial-hover','light-compact','light-settings','light-menu','icon-b1-sheet') {
+        $previewNames = 'dark-radial','dark-radial-hover','dark-compact','dark-settings','dark-menu',
+                        'light-radial','light-radial-hover','light-compact','light-settings','light-menu','icon-b1-sheet',
+                        'dark-tooltip-normal','light-tooltip-normal','dark-tooltip-compact','light-tooltip-compact'
+        foreach ($name in $previewNames) {
             if (!(Test-Path -LiteralPath (Join-Path $previewDir "$name.png"))) { throw "Missing preview $name.png" }
         }
         foreach ($name in 'dark-card','light-card','dark-pill','light-pill') {
             $retiredPreview = Join-Path $previewDir "$name.png"
             if (Test-Path -LiteralPath $retiredPreview -PathType Leaf) { Remove-Item -LiteralPath $retiredPreview }
         }
-        Write-Host "Rendered eleven PNGs in $previewDir"
+        Write-Host "Rendered $($previewNames.Count) PNGs in $previewDir"
     }
 } finally { Pop-Location }

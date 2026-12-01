@@ -139,7 +139,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         mouseMove(lp);
         return 0;
     case WM_MOUSEHOVER:
-        if (!menu.visible()) hover(lp);
+        if (!menu.visible()) hover(lp, hit(lp));
         return 0;
     case WM_MOUSELEAVE:
         clearTip();
