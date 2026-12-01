@@ -51,9 +51,8 @@ for arch in arm64 x86_64; do
     xcrun clang++ "${flags[@]}" -arch "$arch" src/mac/main.mm "${objects[@]}" "${frameworks[@]}" -o "$out/QuotaGadget"
 done
 lipo -create "$obj/arm64/QuotaGadget" "$obj/x86_64/QuotaGadget" -output "$exe"
-lipo -verify_arch arm64 x86_64 "$exe"
+lipo "$exe" -verify_arch arm64 x86_64
 echo "Architectures: $(lipo -archs "$exe")"
-echo "Universal executable: $(stat -f %z "$exe") bytes"
 cp resources/Assets/*.png "$assets/"
 cp resources/mac/Info.plist "$app/Contents/"
 iconset="$obj/AppIcon.iconset"
@@ -66,4 +65,5 @@ done
 iconutil -c icns "$iconset" -o "$assets/AppIcon.icns"
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+echo "Signed Universal executable: $(stat -f %z "$exe") bytes"
 ditto -c -k --keepParent "$app" dist/QuotaGadget-macOS.zip
