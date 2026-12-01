@@ -13,7 +13,7 @@ void require(bool ok, const char* reason) {
 
 struct Temporary {
     std::wstring root = joinPath(temporaryDirectory(), L"QuotaGadget-tests-" + randomPathId());
-    Temporary() { require(mac::createPrivateDirectory(root), "create private provider fixture"); }
+    Temporary() { require(createNewDirectory(root), "create private provider fixture"); }
     ~Temporary() { removeTemporaryTree(root); }
 };
 
@@ -114,9 +114,13 @@ esac
     const auto quota = provider::fetchCodexCli(account, root, {});
     require(quota && quota->windows.size() == 1 && quota->windows[0].usedPercent == 42,
             "isolated Codex app-server pipe handshake");
-    const auto claude = joinPath(root, L"Library/Application Support/Claude/claude-code/build/bin/claude");
+    const auto installs = joinPath(root, L"Library/Application Support/Claude/claude-code");
+    script(joinPath(installs, L"a/b/c/d/e/claude"), "exit 1\n");
+    require(provider::findDesktopClaude().empty(), "ignore a Desktop installation below the depth limit");
+    const auto claude = joinPath(installs, L"a/b/c/d/claude");
     script(claude, "exit 1\n");
-    require(provider::findDesktopClaude() == claude && mac::desktopManaged(claude), "recognize desktop-owned Claude");
+    require(provider::findDesktopClaude() == claude && provider::desktopManaged(claude),
+            "recognize a Desktop installation at the depth limit");
 }
 
 void testDaemon(const std::wstring& root) {
@@ -134,7 +138,8 @@ void testDaemon(const std::wstring& root) {
 void macProviderTests() {
     Temporary fixture;
     const auto bin = joinPath(fixture.root, L"bin");
-    Variable home("HOME", fixture.root), path("PATH", bin);
+    Variable home("HOME", fixture.root), path("PATH", L":relative:" + bin + L"::" + bin + L":");
+    require(cliSearchPath().starts_with(bin + L":/opt/homebrew/bin:"), "skip empty, relative and duplicate PATH entries");
     testCredentials(fixture.root);
     testExecutables(fixture.root, bin);
     testDaemon(fixture.root);

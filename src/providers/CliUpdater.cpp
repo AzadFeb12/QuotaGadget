@@ -4,37 +4,32 @@
 #include <cmath>
 #include <stdexcept>
 #include "CliUpdater.h"
-#ifdef __APPLE__
-#include "mac/ProvidersMac.h"
-#endif
 
 namespace qg {
 
-namespace {
-#ifdef __APPLE__
-using mac::desktopManaged;
-#else
-bool desktopManaged(const std::wstring& cli) {
+#ifdef _WIN32
+bool provider::desktopManaged(const std::wstring& cli) {
     const auto path = normalizeFullPath(cli);
-    for (auto root : {provider::under(L"LOCALAPPDATA", L"OpenAI/Codex"), provider::under(L"APPDATA", L"Claude")}) {
+    constexpr RelativeToEnvironment roots[]{{L"LOCALAPPDATA", L"OpenAI/Codex"}, {L"APPDATA", L"Claude"}};
+    for (const auto& location : roots) {
+        const auto root = under(location.variable, location.path);
         if (root.empty()) continue;
         const auto prefix = normalizeFullPath(root) + L'\\';
-        if (path.size() > prefix.size() &&
-            CompareStringOrdinal(path.data(), static_cast<int>(prefix.size()), prefix.c_str(),
-                                 static_cast<int>(prefix.size()), TRUE) == CSTR_EQUAL)
+        if (path.size() > prefix.size() && equalPath(std::wstring_view(path).substr(0, prefix.size()), prefix))
             return true;
     }
     return false;
 }
 #endif
+namespace {
 cliUpdate::CliUpdateResult updateCli(ProviderKind provider, CancelToken stop, bool (*busy)(ProviderKind)) {
     using cliUpdate::CliUpdateStatus;
     const auto cli = provider::findProviderCli(provider);
     if (cli.empty()) return {CliUpdateStatus::NotFound, {}, {}};
-    if (desktopManaged(cli)) return {CliUpdateStatus::DesktopManaged, {}, {}};
+    if (provider::desktopManaged(cli)) return {CliUpdateStatus::DesktopManaged, {}, {}};
     SrwLockGuard lock(providerGate(provider), true);
     if (!lock || busy(provider)) return {CliUpdateStatus::SkippedInUse, {}, {}};
-    const auto deadline = GetTickCount64() + 120000;
+    const auto deadline = steadyMillis() + 120000;
     const auto dir = parentPath(cli);
     auto readVersion = [&] {
         const auto output = runHiddenProcess(cli, ProcessMode::Version, dir, {}, L"--version", stop, deadline);

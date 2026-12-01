@@ -107,9 +107,9 @@ HttpReply request(const wchar_t* host, unsigned short port, bool tls, bool local
         NSURLSession* session = [NSURLSession sessionWithConfiguration:config delegate:state delegateQueue:nil];
         NSURLSessionDataTask* task = [session dataTaskWithRequest:req];
         [task resume];
-        const auto until = GetTickCount64() + (local ? 4000 : 20000);
+        const auto until = steadyMillis() + (local ? 4000 : 20000);
         while (dispatch_semaphore_wait(state.done, dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_MSEC))) {
-            if (stop.stop_requested() || GetTickCount64() >= until) {
+            if (stop.stop_requested() || steadyMillis() >= until) {
                 [session invalidateAndCancel];
                 return {};
             }

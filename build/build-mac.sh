@@ -19,9 +19,9 @@ flags=(-std=c++20 -mmacosx-version-min=13.0 -O2 -Wall -Wextra -Werror -fobjc-arc
 frameworks=(-framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation
             -framework ImageIO -framework Security -framework ServiceManagement)
 shared=(src/core/*.cpp src/providers/*.cpp src/platform/{FileSystem,ProcessDetection}.cpp
-        src/ui/{Theme,LayoutBuilder,GadgetLayout,SettingsLayout,GadgetPresentation,HoverBarWindow,TooltipWindow,WorkerQueue}.cpp
+        src/ui/{Theme,LayoutBuilder,GadgetLayout,SettingsLayout,AppModel,OverlayLayout,WorkerTask}.cpp
         src/mac/{PlatformMac,ProcessMac,HttpMac,ProvidersMac,RendererMac,MainMac,TasksMac}.mm)
-tests=(tests/{Tests,ReorderTests,ProviderParserTests,LayoutTests,RadialLayoutTests,RefactorTests,CliUpdaterTests}.cpp
+tests=(tests/{Tests,AppModelTests,ReorderTests,ProviderParserTests,LayoutTests,RadialLayoutTests,RefactorTests,CliUpdaterTests}.cpp
        src/mac/{TestsMac,PlatformTests,ProviderTestsMac,PreviewMac}.mm)
 
 # Build both slices once. The tests link the same native slice as the shipped app.

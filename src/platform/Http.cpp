@@ -8,7 +8,7 @@ HttpReply request(const wchar_t* host, const std::wstring& path, const std::wstr
                   const std::string& body, CancelToken stop, INTERNET_PORT port = 443, bool tls = true) {
     const bool local = wcscmp(host, L"127.0.0.1") == 0;
     const int timeout = local ? 1500 : 8000;
-    const auto deadline = GetTickCount64() + (local ? 4000 : 20000);
+    const auto deadline = steadyMillis() + (local ? 4000 : 20000);
     if (stop.stop_requested() || (!local && !tls)) return {};
     WinHttpHandle session{WinHttpOpen(L"QuotaGadget/1",
                                       local ? WINHTTP_ACCESS_TYPE_NO_PROXY : WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
@@ -39,7 +39,7 @@ HttpReply request(const wchar_t* host, const std::wstring& path, const std::wstr
     std::string output;
     char chunk[8192];
     do {
-        if (stop.stop_requested() || GetTickCount64() >= deadline ||
+        if (stop.stop_requested() || steadyMillis() >= deadline ||
             !WinHttpReadData(req.value, chunk, sizeof(chunk), &bytes) || output.size() + bytes > 4 * 1024 * 1024)
             return {};
         output.append(chunk, bytes);

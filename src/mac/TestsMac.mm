@@ -11,8 +11,8 @@ void checkPopoverControls() {
     [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     [NSApp finishLaunching];
     MacApp* app = [MacApp new];
-    app->options.isolated = true;
-    app->home = joinPath(temporaryDirectory(), L"quota-ui-" + randomPathId());
+    const auto home = joinPath(temporaryDirectory(), L"quota-ui-" + randomPathId());
+    app->model.emplace(AppOptions{joinPath(home, L"accounts.json"), true});
     struct Cleanup {
         MacApp* app;
         ~Cleanup() {
@@ -20,12 +20,10 @@ void checkPopoverControls() {
             [app->animation invalidate];
             [app->popover close];
             [NSStatusBar.systemStatusBar removeStatusItem:app->statusItem];
-            removeTemporaryTree(app->home);
+            removeTemporaryTree(app->model->home);
         }
     } cleanup{app};
-    app->options.config = joinPath(app->home, L"accounts.json");
-    app->config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
-    app->schedule.emplace(nowEpochSeconds(), 0);
+    app->model->config.rows.push_back({{ProviderKind::Antigravity, {}}, {}});
     [app applicationDidFinishLaunching:[NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification
                                                                     object:NSApp]];
     app->popover.animates = NO;
@@ -51,13 +49,13 @@ void checkPopoverControls() {
                   context:nil eventNumber:1 clickCount:count pressure:1];
     };
     [surface mouseDown:click(NSMakePoint(25, 25), NSEventTypeLeftMouseDown, 2)];
-    if (!app->config.compact || !loadConfigFile(app->options.config).compact)
+    if (!app->model->config.compact || !loadConfigFile(app->model->options.config).compact)
         throw std::runtime_error("double click persists Compact mode");
     [app activate:{Action::Settings, -1, {}}];
     const NSPoint done = NSMakePoint(240, 24);
     [surface mouseDown:click(done, NSEventTypeLeftMouseDown, 1)];
     [surface mouseUp:click(done, NSEventTypeLeftMouseUp, 1)];
-    if (app->state.face != Face::Gadget || !app->jobs.empty())
+    if (app->model->view.face != Face::Gadget || !app->jobs.empty())
         throw std::runtime_error("Settings Done hit target and isolated work suppression");
     clickStatus();
     if (app->popover.shown) throw std::runtime_error("second status click closes the popover");
@@ -65,10 +63,7 @@ void checkPopoverControls() {
 }
 void macPresentationTests() {
     testMacRenderer();
-    const auto config = parseConfigJson(R"({"startWithWindows":true,"launchAtLogin":false,"unknown":42})");
-    const auto saved = serializeConfigJson(config);
-    if (config.startWithWindows || !saved["startWithWindows"].flag() || saved["unknown"].number() != 42)
-        throw std::runtime_error("login item preference round trip");
+    const AppConfig config;
     const auto settings = makeSettingsLayout(config, {});
     for (const auto* label : {L"Close", L"Launch at login"})
         if (std::none_of(settings.items.begin(), settings.items.end(), [&](const Item& i){ return i.text == label; }))

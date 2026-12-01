@@ -1,4 +1,7 @@
+#include "ui/OverlayLayout.h"
+#ifdef _WIN32
 #include "ui/HoverBarWindow.h"
+#endif
 #include <algorithm>
 #include <stdexcept>
 
@@ -124,7 +127,7 @@ void hoverBarLayoutTests() {
             "placement clamps both horizontal edges and stays inside a work area with a tall card");
 #endif
     for (bool below : {false, true}) {
-        const auto bar = makeHoverBarLayout(below, below, 57, Action::ToggleCompact);
+        const auto bar = makeHoverBarLayout(below, below, false, 57, Action::ToggleCompact);
         const float pillY = below ? 4.0f : 0.0f;
         const auto& pill = bar.items.front();
         require(bar.width == 76 && bar.height == 26 && !bar.glass && bar.light == below &&
@@ -144,6 +147,9 @@ void hoverBarLayoutTests() {
                     highlight.mark == Mark::Box && highlight.ink == (bar.light ? Ink::Tonal : Ink::Elevated) &&
                     highlight.radius == 7 && sameBounds(highlight.rect, {28, pillY + 2, 20, 18}),
                 "only the hovered control has a highlight and the refresh glyph uses the live spin angle");
+        const auto expandedControl = makeHoverBarLayout(below, below, true, 0);
+        require(expandedControl.hit(38, pillY + 11).tip == L"Expand" && expandedControl.items.at(2).mark == Mark::Expand,
+                "the compact hover bar offers the expand action");
     }
 }
 } // namespace
@@ -177,7 +183,7 @@ void layoutTests() {
 #else
                 hasAction(layout, Action::AlwaysOnTop) &&
 #endif
-                hasAction(layout, Action::StartWithWindows) && hasAction(layout, Action::ThemeAuto) &&
+                hasAction(layout, Action::ToggleStartup) && hasAction(layout, Action::ThemeAuto) &&
                 hasAction(layout, Action::ThemeDark) && hasAction(layout, Action::ThemeLight),
             "Settings prefers distinct control hit regions");
     require(std::none_of(

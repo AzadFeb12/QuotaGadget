@@ -8,7 +8,7 @@ void GadgetWindow::releasePointer() {
     captured = false;
     moved = false;
     if (GetCapture() == hwnd) ReleaseCapture();
-    if (view.hovered) {
+    if (model.view.hovered) {
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
         TrackMouseEvent(&track);
     }
@@ -19,8 +19,8 @@ void GadgetWindow::clearTip() {
 }
 
 void GadgetWindow::setHoveredRow(int row) {
-    if (view.hoveredRow == row) return;
-    view.hoveredRow = row;
+    if (model.view.hoveredRow == row) return;
+    model.view.hoveredRow = row;
     arrange();
 }
 
@@ -29,22 +29,22 @@ void GadgetWindow::hover(LPARAM point, const Hit& target) {
     POINT anchor{GET_X_LPARAM(point) + pixels(12), GET_Y_LPARAM(point) + pixels(18)};
     ClientToScreen(hwnd, &anchor);
     if (target.index >= 0 && (target.action == Action::Detail || target.action == Action::ReorderAccount)) {
-        const auto& row = config.rows.at(static_cast<size_t>(target.index));
+        const auto& row = model.config.rows.at(static_cast<size_t>(target.index));
         auto placement = TooltipPlacement::Pointer;
-        if (view.face == Face::Gadget && target.action == Action::Detail)
-            placement = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
-        tooltip.show(hwnd, anchor, dpi, view.light, formatAccountTooltip(row, view.now), placement);
+        if (model.view.face == Face::Gadget && target.action == Action::Detail)
+            placement = model.config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
+        tooltip.show(hwnd, anchor, dpi, model.view.light, formatAccountTooltip(row, model.view.now), placement);
     } else {
-        const auto text = target.action == Action::CliStatus ? cliStatusText(config, view) : target.tip;
-        tooltip.show(hwnd, anchor, dpi, view.light, text);
+        const auto text = target.action == Action::CliStatus ? cliStatusText(model.config, model.view) : target.tip;
+        tooltip.show(hwnd, anchor, dpi, model.view.light, text);
     }
 }
 
 bool GadgetWindow::showsHoverControls() const {
-    return view.face == Face::Gadget && !config.compact;
+    return model.view.face == Face::Gadget && !model.config.compact;
 }
 void GadgetWindow::updateHoverBar() {
-    hoverBar.show(hwnd, dpi, view.light, view.spin, config.alwaysOnTop);
+    hoverBar.show(hwnd, dpi, model.view.light, model.view.spin, model.config.alwaysOnTop);
 }
 void GadgetWindow::hideHoverBar() {
     cancelHoverCheck();
@@ -73,16 +73,16 @@ void GadgetWindow::hoverBarLeave() {
     }
 }
 bool GadgetWindow::movable(Action action) const {
-    return view.face == Face::Gadget || action == Action::Surface;
+    return model.view.face == Face::Gadget || action == Action::Surface;
 }
 void GadgetWindow::mouseMove(LPARAM lp) {
     if (!captured) {
         if (menu.visible()) return;
-        view.hovered = true;
+        model.view.hovered = true;
         cancelHoverCheck();
         if (showsHoverControls()) updateHoverBar();
         const auto target = hit(lp);
-        setHoveredRow(view.face == Face::Gadget && target.action == Action::Detail ? target.index : -1);
+        setHoveredRow(model.view.face == Face::Gadget && target.action == Action::Detail ? target.index : -1);
         if (tooltip.visible()) hover(lp, target);
         TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, hwnd, HOVER_DEFAULT};
         if (!tooltip.visible()) track.dwFlags |= TME_HOVER;
@@ -96,8 +96,8 @@ void GadgetWindow::mouseMove(LPARAM lp) {
         hideHoverBar();
     }
     if (!moved) return;
-    if (pressed.action == Action::ReorderAccount && view.face == Face::Settings) {
-        if (!view.reorder.dragging()) view.reorder.begin(config.rows.size(), pressed.index);
+    if (pressed.action == Action::ReorderAccount && model.view.face == Face::Settings) {
+        if (!model.view.reorder.dragging()) model.view.reorder.begin(model.config.rows.size(), pressed.index);
         settings.moveRow(dips(GET_Y_LPARAM(lp)));
     } else if (movable(pressed.action)) {
         SetWindowPos(hwnd, nullptr, atPress.left + p.x - start.x, atPress.top + p.y - start.y, 0, 0,
@@ -108,20 +108,12 @@ void GadgetWindow::mouseUp(LPARAM lp) {
     if (!captured) return;
     Hit released = hit(lp);
     if (!Rect{0, 0, layout.width, layout.height}.contains(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp))))
-        view.hovered = false;
+        model.view.hovered = false;
     const bool savePosition = moved && movable(pressed.action);
-    if (view.reorder.dragging()) {
-        view.reorder.move(dips(GET_Y_LPARAM(lp)) - layout.cards.front().y, grabOffset, GetTickCount64());
-        auto& rows = config.rows;
-        int from = view.reorder.lifted(), to = view.reorder.target();
-        bool commit = true;
-        if (from != to) {
-            ReorderState::moveToSlot(rows, from, to);
-            commit = save();
-            if (!commit) ReorderState::moveToSlot(rows, to, from);
-        }
-        const auto now = GetTickCount64();
-        view.reorder.finish(commit, now);
+    if (model.view.reorder.dragging()) {
+        model.view.reorder.move(dips(GET_Y_LPARAM(lp)) - layout.cards.front().y, grabOffset, steadyMillis());
+        const auto now = steadyMillis();
+        model.commitAccountReorder(now);
         settings.animationFrame(now);
     }
     bool click = !moved && released.action == pressed.action && released.index == pressed.index;
@@ -133,9 +125,9 @@ void GadgetWindow::mouseUp(LPARAM lp) {
         RECT r{};
         GetWindowRect(hwnd, &r);
         double scale = GetDpiForSystem() / 96.0;
-        config.left = r.left / scale;
-        config.top = r.top / scale;
-        save();
+        model.config.left = r.left / scale;
+        model.config.top = r.top / scale;
+        model.saveConfigChecked();
     }
 }
 

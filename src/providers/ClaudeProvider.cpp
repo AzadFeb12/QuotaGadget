@@ -1,8 +1,5 @@
 #include "ProviderCommon.h"
 #include "platform/Process.h"
-#ifdef __APPLE__
-#include "mac/ProvidersMac.h"
-#endif
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -51,12 +48,20 @@ AccountQuota provider::historySample(const Json& history, int64_t now) {
 }
 namespace {
 using namespace provider;
-std::vector<std::wstring> histories() {
-    std::vector<std::wstring> paths;
+bool scanHistories(AccountQuota* best, CancelToken stop) {
+    bool present = false;
     auto add = [&](const std::wstring& root) {
         if (root.empty()) return;
         auto path = joinPath(root, L"plan-usage-history.json");
-        if (fileExists(path) && isSafeIsolatedPath(path)) paths.push_back(path);
+        if (!fileExists(path) || !isSafeIsolatedPath(path)) return;
+        present = true;
+        if (!best || stop.stop_requested()) return;
+        try {
+            if (fileSize(path) > 4 * 1024 * 1024) return;
+            auto sample = historySample(readJsonFile(path), nowEpochSeconds());
+            if (sample.fetchedEpoch > best->fetchedEpoch) *best = std::move(sample);
+        } catch (const std::exception&) {
+        }
     };
 #ifdef __APPLE__
     add(under(L"HOME", L"Library/Application Support/Claude"));
@@ -70,26 +75,17 @@ std::vector<std::wstring> histories() {
         });
     }
 #endif
-    return paths;
+    return present;
 }
 } // namespace
 
 AccountQuota provider::claudeDesktopHistory(CancelToken stop) {
-    auto files = histories();
-    AccountQuota best = failed(files.empty() ? "Sign in to load quota" : "Quota unavailable");
-    for (const auto& f : files) {
-        if (stop.stop_requested()) break;
-        try {
-            if (fileSize(f) > 4 * 1024 * 1024) continue;
-            auto q = provider::historySample(parseFileBytes(readFileBytes(f)), nowEpochSeconds());
-            if (q.fetchedEpoch > best.fetchedEpoch) best = std::move(q);
-        } catch (const std::exception&) {
-        }
-    }
+    AccountQuota best = failed("Quota unavailable");
+    if (!scanHistories(&best, stop)) best.error = "Sign in to load quota";
     return best;
 }
 bool provider::hasClaudeHistory() {
-    return !histories().empty();
+    return scanHistories(nullptr, {});
 }
 
 provider::Reply provider::claudeUsageRequest(const Json& auth, CancelToken stop, OAuthRequest send) {
@@ -112,16 +108,18 @@ std::wstring provider::findDesktopClaude() {
         visitDirectory(dir, [&](const DirectoryEntry& entry) {
             if (entry.reparsePoint) return;
             const auto path = joinPath(dir, entry.name);
-#ifdef __APPLE__
-            if (entry.directory) self(self, path, depth + 1);
-            if (!entry.directory && entry.name == L"claude" && entry.modified >= latest && mac::isExecutable(path)) {
-#else
-            if (entry.directory && depth < 4) self(self, path, depth + 1);
-            if (!entry.directory && equalPath(entry.name, L"claude.exe") && entry.modified >= latest) {
-#endif
-                latest = entry.modified;
-                latestPath = path;
+            if (entry.directory) {
+                if (depth < 4) self(self, path, depth + 1);
+                return;
             }
+            if (entry.modified < latest) return;
+#ifdef __APPLE__
+            if (entry.name != L"claude" || !isExecutable(path)) return;
+#else
+            if (!equalPath(entry.name, L"claude.exe")) return;
+#endif
+            latest = entry.modified;
+            latestPath = path;
         });
     };
     search(search, root, 0);

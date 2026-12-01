@@ -1,35 +1,10 @@
 #include "GadgetWindow.h"
-#include <algorithm>
 
 namespace qg {
 
-bool GadgetWindow::save() {
-    try {
-        saveConfigFile(options.config, config);
-        return true;
-    } catch (...) {
-        view.status = L"Could not save settings. Check folder permissions.";
-        return false;
-    }
-}
-bool GadgetWindow::cached() {
-    try {
-        saveCacheFile(cache, config);
-        return true;
-    } catch (...) {
-        view.status = L"Could not save the latest quotas.";
-        return false;
-    }
-}
-std::vector<AccountRow>::iterator GadgetWindow::find(const AccountSpec& a) {
-    return std::find_if(config.rows.begin(), config.rows.end(),
-                        [&](const AccountRow& r) { return r.account == a; });
-}
-bool GadgetWindow::contains(const AccountSpec& a) {
-    return find(a) != config.rows.end();
-}
-
 void GadgetWindow::activate(const Hit& button) {
+    auto& config = model.config;
+    auto& view = model.view;
     clearTip();
     const auto previousFace = view.face;
     const bool previousCompact = config.compact;
@@ -39,13 +14,10 @@ void GadgetWindow::activate(const Hit& button) {
         return;
     case Action::ToggleCompact:
         if (!IsWindowVisible(hwnd)) visibility(true);
-        config.compact = !config.compact;
-        if (save()) {
+        if (model.toggleSetting(config.compact)) {
             if (view.face == Face::Settings) settings.stopReorder();
             view.face = Face::Gadget;
             view.scroll = 0;
-        } else {
-            config.compact = previousCompact;
         }
         break;
     case Action::Settings:
@@ -75,22 +47,14 @@ void GadgetWindow::activate(const Hit& button) {
 }
 
 bool SettingsController::apply(const Hit& button) {
-    auto& config = window.config;
-    auto& view = window.view;
-    const auto& options = window.options;
+    auto& model = window.model;
+    auto& config = model.config;
+    auto& view = model.view;
     const auto hwnd = window.hwnd;
     switch (button.action) {
     case Action::Remove:
-        if (button.index >= 0 && static_cast<size_t>(button.index) < config.rows.size()) {
-            stopReorder();
-            auto it = config.rows.begin() + button.index;
-            auto old = std::move(*it);
-            config.rows.erase(it);
-            if (!window.save())
-                config.rows.insert(config.rows.begin() + button.index, std::move(old));
-            else
-                window.cached();
-        }
+        stopReorder();
+        model.removeAccountRow(button.index);
         break;
     case Action::AddCodex:
         add(ProviderKind::Codex);
@@ -106,36 +70,21 @@ bool SettingsController::apply(const Hit& button) {
         view.status = L"Cancelling sign-in…";
         break;
     case Action::AlwaysOnTop:
-        config.alwaysOnTop = !config.alwaysOnTop;
-        if (!window.save()) config.alwaysOnTop = !config.alwaysOnTop;
+        model.toggleSetting(config.alwaysOnTop);
         SetWindowPos(hwnd, config.alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         break;
-    case Action::StartWithWindows: {
-        bool wanted = !config.startWithWindows;
-        if (!options.isolated && !setWindowsStartup(wanted)) {
-            view.status = L"Could not change Windows startup.";
-            break;
-        }
-        config.startWithWindows = wanted;
-        if (!window.save()) {
-            config.startWithWindows = !wanted;
-            if (!options.isolated) setWindowsStartup(!wanted);
-        }
+    case Action::ToggleStartup:
+        model.toggleStartup(setLaunchAtStartup, L"Could not change Windows startup.");
         break;
-    }
     case Action::ThemeAuto:
     case Action::ThemeDark:
     case Action::ThemeLight:
-        config.theme = button.action == Action::ThemeDark    ? "dark"
-                       : button.action == Action::ThemeLight ? "light"
-                                                             : "auto";
-        window.save();
+        model.setTheme(button.action, false);
         window.theme();
         break;
     case Action::AutoUpdateClis:
-        config.autoUpdateClis = !config.autoUpdateClis;
-        if (!window.save()) config.autoUpdateClis = !config.autoUpdateClis;
+        model.toggleSetting(config.autoUpdateClis);
         window.scheduleClis();
         break;
     case Action::UpdateClis:
@@ -148,56 +97,45 @@ bool SettingsController::apply(const Hit& button) {
 }
 
 void SettingsController::add(ProviderKind provider) {
-    auto& view = window.view;
-    const auto& options = window.options;
-    const auto& config = window.config;
-    AccountSpec local{provider, defaultProfileDir(provider)};
-    if (view.signingIn || (provider == ProviderKind::Antigravity && window.contains(local))) return;
-    if (options.isolated) {
-        view.status = L"Sign-in is unavailable in isolated mode.";
-        window.arrange();
-        return;
+    if (auto task = window.model.prepareAddAccount(provider)) {
+        try {
+            window.jobs.start(window.hwnd, std::move(*task));
+        } catch (...) {
+            window.model.view.signingIn = false;
+            throw;
+        }
     }
-    bool tryDefault = !window.contains(local);
-    std::vector<std::pair<AccountSpec, std::string>> existing;
-    for (auto& row : config.rows)
-        if (row.account.provider == provider) existing.emplace_back(row.account, row.quota.email);
-    window.jobs.start(
-        window.hwnd,
-        AddAccountResult{std::move(local), window.home, tryDefault, std::move(existing), false, false, {}});
-    view.signingIn = true;
-    view.status = L"Waiting for sign-in…";
     window.arrange();
 }
 
 void SettingsController::stopReorder() {
     if (window.animating) KillTimer(window.hwnd, GadgetWindow::reorderTimer);
     window.animating = false;
-    window.view.reorder = {};
+    window.model.view.reorder.clear();
     window.releasePointer();
 }
 void SettingsController::animationFrame(uint64_t now) {
-    bool active = window.view.reorder.advance(now);
+    bool active = window.model.view.reorder.advance(now);
     if (active && !window.animating)
         window.animating = SetTimer(window.hwnd, GadgetWindow::reorderTimer, 16, nullptr) != 0;
     if (!active && window.animating) {
         KillTimer(window.hwnd, GadgetWindow::reorderTimer);
         window.animating = false;
     }
-    if (active && !window.animating) window.view.reorder = {};
-    window.layout = makeLayout(window.config, window.view);
+    if (active && !window.animating) window.model.view.reorder.clear();
+    window.layout = makeLayout(window.model.config, window.model.view);
     InvalidateRect(window.hwnd, nullptr, FALSE);
 }
 void SettingsController::cancelDrag() {
-    auto now = GetTickCount64();
-    window.view.reorder.finish(false, now);
+    auto now = steadyMillis();
+    window.model.view.reorder.finish(false, now);
     window.releasePointer();
     animationFrame(now);
 }
 void SettingsController::moveRow(float clientY) {
     if (window.layout.cards.empty()) return;
-    auto now = GetTickCount64();
-    window.view.reorder.move(clientY - window.layout.cards.front().y, window.grabOffset, now);
+    auto now = steadyMillis();
+    window.model.view.reorder.move(clientY - window.layout.cards.front().y, window.grabOffset, now);
     animationFrame(now);
 }
 } // namespace qg

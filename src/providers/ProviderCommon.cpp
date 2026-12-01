@@ -1,8 +1,5 @@
 #include "ProviderCommon.h"
 #include "platform/Process.h"
-#ifdef __APPLE__
-#include "mac/ProvidersMac.h"
-#endif
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -12,7 +9,7 @@ namespace qg {
 bool sameAccountEmail(const std::string& a, const std::string& b) {
 #ifdef __APPLE__
     return !a.empty() && std::equal(a.begin(), a.end(), b.begin(), b.end(),
-                                    [](char l, char r) { return mac::lowerAscii(l) == mac::lowerAscii(r); });
+                                    [](char l, char r) { return provider::lowerAscii(l) == provider::lowerAscii(r); });
 #else
     return !a.empty() && !b.empty() &&
            CompareStringOrdinal(utf8ToWide(a).c_str(), -1, utf8ToWide(b).c_str(), -1, TRUE) == CSTR_EQUAL;
@@ -65,6 +62,9 @@ Json parseFileBytes(std::string_view bytes) {
     if (bytes.starts_with("\xef\xbb\xbf")) bytes.remove_prefix(3);
     return Json::parse(bytes);
 }
+Json readJsonFile(const std::wstring& path) {
+    return parseFileBytes(readFileBytes(path));
+}
 std::wstring under(const wchar_t* key, std::wstring_view relative) {
     const auto root = environment(key);
     return pathRoot(root).empty() ? std::wstring{} : joinPath(root, relative);
@@ -74,10 +74,6 @@ std::wstring under(const wchar_t* key, std::wstring_view relative) {
 namespace {
 constinit SrwLock gates[3];
 #ifdef _WIN32
-std::wstring installed(const wchar_t* var, const wchar_t* relative) {
-    auto path = provider::under(var, relative);
-    return fileExists(path) ? path : std::wstring{};
-}
 std::wstring onPath(std::wstring_view name) {
     auto dirs = environment(L"PATH");
     const std::wstring_view paths(dirs);
@@ -115,15 +111,20 @@ SrwLock& providerGate(ProviderKind provider) {
 std::wstring provider::findProviderCli(ProviderKind p) {
     const wchar_t* name = p == ProviderKind::Codex ? L"codex" : p == ProviderKind::Claude ? L"claude" : L"agy";
     if (auto found = onPath(name); !found.empty()) return found;
-    if (p == ProviderKind::Antigravity) return installed(L"LOCALAPPDATA", L"agy/bin/agy.exe");
-    if (p == ProviderKind::Codex) {
-        auto path = installed(L"LOCALAPPDATA", L"OpenAI/Codex/bin/codex.exe");
-        return path.empty() ? installed(L"APPDATA", L"npm/codex.cmd") : path;
+    static constexpr struct {
+        ProviderKind provider;
+        RelativeToEnvironment location;
+    } installs[] = {{ProviderKind::Antigravity, {L"LOCALAPPDATA", L"agy/bin/agy.exe"}},
+                    {ProviderKind::Codex, {L"LOCALAPPDATA", L"OpenAI/Codex/bin/codex.exe"}},
+                    {ProviderKind::Codex, {L"APPDATA", L"npm/codex.cmd"}},
+                    {ProviderKind::Claude, {L"USERPROFILE", L".local/bin/claude.exe"}},
+                    {ProviderKind::Claude, {L"LOCALAPPDATA", L"Programs/claude/claude.exe"}}};
+    for (const auto& [kind, location] : installs) {
+        if (p != kind) continue;
+        auto path = under(location.variable, location.path);
+        if (fileExists(path)) return path;
     }
-    auto path = installed(L"USERPROFILE", L".local/bin/claude.exe");
-    if (path.empty()) path = installed(L"LOCALAPPDATA", L"Programs/claude/claude.exe");
-    if (!path.empty()) return path;
-    return provider::findDesktopClaude();
+    return p == ProviderKind::Claude ? findDesktopClaude() : std::wstring{};
 }
 #endif
 AccountQuota provider::parseUsage(ProviderKind p, const Json& j) {
@@ -150,6 +151,21 @@ using provider::parseFileBytes;
 using provider::Reply;
 const wchar_t* credential(ProviderKind p) {
     return p == ProviderKind::Codex ? L"auth.json" : L".credentials.json";
+}
+std::wstring checkedCredentialPath(const AccountSpec& a, bool owned) {
+    if (!owned && !isDefaultProfile(a)) return {};
+    auto path = joinPath(a.profileDir, credential(a.provider));
+    if (owned && !isSafeIsolatedPath(path)) return {};
+    return path;
+}
+
+Json readOptionalJsonFile(const std::wstring& path, bool checkIsolated = false) {
+    try {
+        if (checkIsolated && !isSafeIsolatedPath(path)) return {};
+        return provider::readJsonFile(path);
+    } catch (const std::exception&) {
+        return {};
+    }
 }
 Reply usageRequest(ProviderKind p, const Json& auth, CancelToken stop, provider::OAuthRequest send) {
     return p == ProviderKind::Codex ? provider::codexUsageRequest(auth, stop, send, false)
@@ -187,25 +203,16 @@ void identity(const AccountSpec& a, bool owned, const Json& auth, AccountQuota& 
     Json metadata;
     if (a.provider == ProviderKind::Claude) {
         const auto meta = joinPath(owned ? a.profileDir : parentPath(a.profileDir), L".claude.json");
-        try {
-            if (!owned || isSafeIsolatedPath(meta)) metadata = parseFileBytes(readFileBytes(meta));
-        } catch (const std::exception&) {
-        }
+        metadata = readOptionalJsonFile(meta, owned);
     }
     provider::readIdentity(a.provider, auth, metadata, q);
 }
 } // namespace
 AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home, CancelToken stop,
-#ifdef __APPLE__
                                   OAuthRequest send, ClaudeKeychainReader keychain) {
-#else
-                                  OAuthRequest send) {
-#endif
     const bool owned = ownedProfilePath(home, a.profileDir);
-    if (!owned && !isDefaultProfile(a)) return failed("Invalid profile");
-    const auto path = joinPath(a.profileDir, credential(a.provider));
-    if (owned && !isSafeIsolatedPath(path)) return failed("Invalid profile");
-#ifdef __APPLE__
+    const auto path = checkedCredentialPath(a, owned);
+    if (path.empty()) return failed("Invalid profile");
     const bool fromFile = fileExists(path);
     std::string original;
     Json auth;
@@ -214,23 +221,12 @@ AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home
         auth = parseFileBytes(original);
     } else {
         if (a.provider != ProviderKind::Claude) return failed("Sign in to load quota");
-        auth = keychain(owned ? a.profileDir : std::wstring{});
+        if (keychain) auth = keychain(owned ? a.profileDir : std::wstring{});
         if (auth.kind != Json::Object) return owned ? failed("Sign in to load quota") : claudeDesktopHistory(stop);
     }
-#else
-    if (!fileExists(path)) {
-        if (!owned && a.provider == ProviderKind::Claude) return claudeDesktopHistory(stop);
-        return failed("Sign in to load quota");
-    }
-    const auto original = readFileBytes(path);
-    Json auth = parseFileBytes(original);
-#endif
     auto response = usageRequest(a.provider, auth, stop, send);
-#ifdef __APPLE__
     // Leave Keychain-backed token rotation to the signing CLI.
-    if (!fromFile && response.status == 401) return failed("Login expired — re-login");
-#endif
-    if (response.status == 401 && owned && !stop.stop_requested()) {
+    if (response.status == 401 && owned && fromFile && !stop.stop_requested()) {
         if (!exchange(a.provider, auth, stop, send)) return failed("Login expired — re-login");
         if (!ownedProfilePath(home, a.profileDir) || !isSafeIsolatedPath(path)) return failed("Invalid profile");
         const auto current = readFileBytes(path);
@@ -251,17 +247,11 @@ AccountQuota provider::fetchOAuth(const AccountSpec& a, const std::wstring& home
 std::string localEmail(const AccountSpec& a, const std::wstring& home) {
     if (a.provider == ProviderKind::Antigravity) return {};
     try {
-        bool owned = ownedProfilePath(home, a.profileDir);
-        if (!owned && !isDefaultProfile(a)) return {};
-        auto path = joinPath(a.profileDir, credential(a.provider));
-        if (owned && !isSafeIsolatedPath(path)) return {};
-        Json auth;
-        try {
-            auth = parseFileBytes(readFileBytes(path));
-        } catch (const std::exception&) {
-        }
+        const bool owned = ownedProfilePath(home, a.profileDir);
+        const auto path = checkedCredentialPath(a, owned);
+        if (path.empty()) return {};
         AccountQuota q;
-        identity(a, owned, auth, q);
+        identity(a, owned, readOptionalJsonFile(path), q);
         return q.email;
     } catch (const std::exception&) {
         return {};
@@ -273,7 +263,7 @@ bool provider::hasDefaultLogin(const AccountSpec& a) {
         if (!isDefaultProfile(a)) return false;
 #ifdef __APPLE__
         if (a.provider == ProviderKind::Claude && !fileExists(joinPath(a.profileDir, credential(a.provider))))
-            return hasClaudeHistory() || mac::hasDefaultClaudeKeychainItem();
+            return hasClaudeHistory() || hasDefaultClaudeKeychainItem();
 #endif
         return fileExists(joinPath(a.profileDir, credential(a.provider))) ||
                (a.provider == ProviderKind::Claude && hasClaudeHistory());

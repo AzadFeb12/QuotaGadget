@@ -7,6 +7,7 @@ namespace qg {
 bool equalPath(std::wstring_view left, std::wstring_view right);
 bool fileExists(const std::wstring& path);
 bool directoryExists(const std::wstring& path);
+bool createNewDirectory(const std::wstring& path);
 void createDirectories(const std::wstring& path);
 std::wstring normalizeFullPath(const std::wstring& path);
 bool isSafeIsolatedPath(const std::wstring& path);
@@ -16,6 +17,7 @@ bool isDefaultProfile(const AccountSpec&);
 std::wstring gadgetHomeDir();
 std::wstring environment(const wchar_t* key);
 #ifdef __APPLE__
+bool isExecutable(const std::wstring& path);
 std::wstring cliSearchPath();
 #endif
 std::wstring temporaryDirectory();

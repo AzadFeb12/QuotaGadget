@@ -1,13 +1,10 @@
 #pragma once
 
+#include "OverlayLayout.h"
 #include "Surface.h"
 
 namespace qg {
 
-enum class TooltipPlacement { SideWing, HorizontalBar, Pointer };
-
-POINT tooltipOrigin(RECT owner, RECT work, POINT anchor, SIZE size, LONG gap,
-                    TooltipPlacement placement = TooltipPlacement::Pointer);
 Layout makeTooltipLayout(Surface&, std::wstring_view, bool light, float maxWidth, float maxHeight);
 
 class TooltipWindow {

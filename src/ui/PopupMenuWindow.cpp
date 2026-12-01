@@ -12,9 +12,7 @@ constexpr float padding = 5, rowHeight = 30, labelLeft = 31, labelRight = 32;
 } // namespace
 
 Layout makePopupMenuLayout(Surface& surface, const MenuItems& items, bool light, UINT dpi, int active) {
-    View view;
-    view.light = light;
-    Builder menu(view);
+    Builder menu(light);
     // Reserve the first item for selection so changing it leaves the rest of the layout intact.
     menu.box({}, light ? Ink::Tonal : Ink::Elevated, 7);
     menu.out.cornerRadius = 12;

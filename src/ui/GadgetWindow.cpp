@@ -36,11 +36,11 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         BeginPaint(hwnd, &ps);
         bool ok = surface.paint(hwnd, layout, dpi);
         EndPaint(hwnd, &ps);
-        if (!ok) view.status = L"Graphics device unavailable.";
+        if (!ok) model.view.status = L"Graphics device unavailable.";
         return 0;
     }
     case initialRefresh:
-        if (firstLaunch && !options.isolated) jobs.start(hwnd, DiscoverResult{});
+        if (firstLaunch && !model.options.isolated) jobs.start(hwnd, DiscoverResult{});
         refresh(false);
         return 0;
     case WorkerQueue::finishedMessage:
@@ -53,9 +53,9 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         else if (wp == cliTimer)
             updateClis(false);
         else if (wp == reorderTimer && animating)
-            settings.animationFrame(GetTickCount64());
+            settings.animationFrame(steadyMillis());
         else if (wp == spinTimer) {
-            view.spin = std::fmod(view.spin + 14.4f, 360.0f);
+            model.view.spin = std::fmod(model.view.spin + 14.4f, 360.0f);
             if (hoverBar.visible()) updateHoverBar();
         } else if (wp == hoverTimer) {
             if (hoverCheckPending) {
@@ -66,7 +66,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (IsWindowVisible(hwnd))
                 arrange();
             else
-                view.now = nowEpochSeconds();
+                model.view.now = nowEpochSeconds();
             updateTray();
         }
         return 0;
@@ -88,15 +88,15 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     }
     case WM_MOUSEHWHEEL:
-        if (view.face != Face::Gadget || !config.compact) return 0;
+        if (model.view.face != Face::Gadget || !model.config.compact) return 0;
         [[fallthrough]];
     case WM_MOUSEWHEEL: {
         clearTip();
         const float direction = msg == WM_MOUSEHWHEEL ? 1.0f : -1.0f;
-        view.scroll = std::clamp(view.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA, 0.0f,
+        model.view.scroll = std::clamp(model.view.scroll + direction * 36.0f * GET_WHEEL_DELTA_WPARAM(wp) / WHEEL_DELTA, 0.0f,
                                  layout.maxScroll);
         arrange();
-        if (view.reorder.dragging()) {
+        if (model.view.reorder.dragging()) {
             POINT p{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
             ScreenToClient(hwnd, &p);
             settings.moveRow(dips(p.y));
@@ -112,7 +112,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         moved = false;
         if (pressed.action == Action::ReorderAccount && pressed.index >= 0)
             grabOffset =
-                dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - view.reorder.offset(pressed.index);
+                dips(GET_Y_LPARAM(lp)) - layout.cards.at(pressed.index).y - model.view.reorder.offset(pressed.index);
         GetWindowRect(hwnd, &atPress);
         SetCapture(hwnd);
         return 0;
@@ -143,14 +143,14 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_MOUSELEAVE:
         clearTip();
-        view.hovered = false;
+        model.view.hovered = false;
         hoverBarLeave();
         return 0;
     case WM_LBUTTONUP:
         mouseUp(lp);
         return 0;
     case WM_LBUTTONDBLCLK:
-        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), view.face))
+        if (layout.togglesOnDoubleClick(dips(GET_X_LPARAM(lp)), dips(GET_Y_LPARAM(lp)), model.view.face))
             activate({Action::ToggleCompact, -1, {}});
         return 0;
     case WM_CAPTURECHANGED:
@@ -166,7 +166,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
                 settings.cancelDrag();
                 arrange();
                 hoverBarLeave();
-            } else if (view.face == Face::Settings)
+            } else if (model.view.face == Face::Settings)
                 activate({Action::Done, -1, {}});
         }
         return 0;
@@ -208,19 +208,13 @@ LRESULT CALLBACK GadgetWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM lp)
     try {
         return self->message(msg, wp, lp);
     } catch (...) {
-        self->view.status = L"Could not complete this operation.";
+        self->model.view.status = L"Could not complete this operation.";
         return 0;
     }
 }
 
 GadgetWindow::GadgetWindow(AppOptions opt)
-    : options(std::move(opt)), home(parentPath(options.config)), cache(joinPath(home, L"cache.json")),
-      config(loadConfigFile(options.config)), cliSchedule(nowEpochSeconds(), config.lastCliUpdateUtc,
-                                                          config.cliUpdateRetryUtc, config.cliUpdateRetryMask) {
-    firstLaunch = !fileExists(options.config);
-    loadCacheFile(cache, config);
-    view.cliUpdateAvailable = !options.isolated;
-}
+    : model(std::move(opt)), firstLaunch(!fileExists(model.options.config)) {}
 int GadgetWindow::show(HINSTANCE module) {
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
@@ -235,23 +229,23 @@ int GadgetWindow::show(HINSTANCE module) {
     auto position = [&](std::optional<double> v, int fallback) {
         return v ? static_cast<int>(std::clamp(*v * dpi / 96.0, -1000000.0, 1000000.0)) : fallback;
     };
-    const auto initial = makeLayout(config, view);
+    const auto initial = makeLayout(model.config, model.view);
     const auto width = pixels(initial.width);
-    DWORD style = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | (config.alwaysOnTop ? WS_EX_TOPMOST : 0);
+    DWORD style = WS_EX_TOOLWINDOW | WS_EX_NOREDIRECTIONBITMAP | (model.config.alwaysOnTop ? WS_EX_TOPMOST : 0);
     if (!CreateWindowExW(style, windowClass, L"QuotaGadget", WS_POPUP,
-                         position(config.left, GetSystemMetrics(SM_CXSCREEN) - width - pixels(20)),
-                         position(config.top, pixels(20)), width, pixels(initial.height), nullptr, nullptr, module,
+                         position(model.config.left, GetSystemMetrics(SM_CXSCREEN) - width - pixels(20)),
+                         position(model.config.top, pixels(20)), width, pixels(initial.height), nullptr, nullptr, module,
                          this))
         return 1;
     dpi = GetDpiForWindow(hwnd);
     theme();
     arrange();
     updateTray();
-    if (!(options.startup && config.startWithWindows && config.hidden && tray)) {
+    if (!(model.options.startup && model.config.launchAtStartup && model.config.hidden && tray)) {
         ShowWindow(hwnd, SW_SHOWNOACTIVATE);
-        if (config.hidden && !options.startup) {
-            config.hidden = false;
-            save();
+        if (model.config.hidden && !model.options.startup) {
+            model.config.hidden = false;
+            model.saveConfigChecked();
         }
     }
     UpdateWindow(hwnd);

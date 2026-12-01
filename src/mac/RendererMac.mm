@@ -1,5 +1,4 @@
 #include "RendererMac.h"
-#include "ui/HoverBarWindow.h"
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #import <ImageIO/ImageIO.h>
@@ -206,10 +205,22 @@ void drawArc(CGContextRef context, const Item& item, bool light) {
 
 } // namespace
 
-CGSize measureMacText(const Item& item, float width) {
-    auto text = attributed(item);
-    auto setter = owned(CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text));
-    return frameSize(setter.get(), width);
+Layout makeMacTooltipLayout(std::wstring_view text, bool light, float maxWidth, float maxHeight) {
+    return buildTooltipLayout(text, light, maxWidth, maxHeight, [](const Item& item, float width, void*) {
+        auto text = attributed(item);
+        auto setter = owned(CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)text));
+        const auto size = frameSize(setter.get(), width);
+        return TextExtent{static_cast<float>(size.width), static_cast<float>(size.height)};
+    }, nullptr);
+}
+
+CGPoint macTooltipOrigin(CGRect owner, CGRect visibleFrame, CGSize tooltip, bool compact) {
+    const auto edges = [](CGRect rect) -> ScreenEdges<CGFloat> {
+        return {CGRectGetMinX(rect), -CGRectGetMaxY(rect), CGRectGetMaxX(rect), -CGRectGetMinY(rect)};
+    };
+    const auto origin = placeTooltipOrigin(edges(owner), edges(visibleFrame), {}, tooltip.width, tooltip.height, 8.0,
+                                           compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing);
+    return {origin.x, -origin.y - tooltip.height};
 }
 
 void drawLayout(CGContextRef context, const Layout& layout) {
@@ -254,15 +265,6 @@ void drawLayout(CGContextRef context, const Layout& layout) {
         CGContextRestoreGState(context);
     }
     CGContextRestoreGState(context);
-}
-
-Layout makeMacHoverBarLayout(bool light, bool compact, float spin, Action hovered) {
-    auto bar = makeHoverBarLayout(light, true, spin, hovered);
-    if (compact) {
-        for (auto& item : bar.items) if (item.mark == Mark::Collapse) item.mark = Mark::Expand;
-        for (auto& region : bar.regions) if (region.hit.action == Action::ToggleCompact) region.hit.tip = L"Expand";
-    }
-    return bar;
 }
 
 std::array<MenuItem, 4> macQuickMenu(bool compact) {

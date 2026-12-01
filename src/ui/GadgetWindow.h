@@ -3,7 +3,7 @@
 #include "PopupMenuWindow.h"
 #include "WorkerQueue.h"
 #include "SettingsController.h"
-#include "platform/FileSystem.h"
+#include "AppModel.h"
 #include "platform/System.h"
 
 namespace qg {
@@ -24,18 +24,13 @@ private:
     static constexpr UINT_PTR cliTimer = 5;
     static constexpr UINT_PTR hoverTimer = 6;
 
-    AppOptions options;
-    std::wstring home;
-    std::wstring cache;
-    AppConfig config;
-    cliUpdate::CliUpdateSchedule cliSchedule;
+    AppModel model;
     HWND hwnd{};
     UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
     TrayIcon tray;
     bool lightTray = false;
     bool closing = false;
     bool firstLaunch = false;
-    View view;
     Layout layout;
     Surface surface;
     TooltipWindow tooltip;
@@ -53,10 +48,6 @@ private:
     UINT dpi = 96;
     WorkerQueue jobs;
 
-    bool save();
-    bool cached();
-    std::vector<AccountRow>::iterator find(const AccountSpec&);
-    bool contains(const AccountSpec&);
     int pixels(float dip) const;
     float dips(int px) const;
     Hit hit(LPARAM) const;
@@ -85,12 +76,7 @@ private:
     void refresh(bool manual);
     void scheduleClis();
     void updateClis(bool manual);
-    void insert(const AccountSpec&);
     void done(LPARAM);
-    void accept(FetchResult&);
-    void accept(AddAccountResult&);
-    void accept(DiscoverResult&);
-    void accept(CliUpdateTaskResult&);
     LRESULT message(UINT, WPARAM, LPARAM);
     static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM) noexcept;
 };

@@ -5,16 +5,18 @@
 #include <windows.h>
 #include <winhttp.h>
 #elif defined(__APPLE__)
-#include <cstdint>
 #include <mutex>
 #endif
 #include <atomic>
+#include <cstdint>
 #include <stdexcept>
 #include <utility>
 
 namespace qg {
 
 #ifdef _WIN32
+inline uint64_t steadyMillis() noexcept { return GetTickCount64(); }
+
 template <class T, auto Close, bool HasInvalidSentinel = false> class UniqueHandle {
 public:
     T value{};
@@ -96,8 +98,7 @@ class SrwLock {
     SRWLOCK lock = SRWLOCK_INIT;
 };
 #elif defined(__APPLE__)
-using ULONGLONG = uint64_t;
-uint64_t GetTickCount64() noexcept;
+uint64_t steadyMillis() noexcept;
 
 class CancelToken {
 public:

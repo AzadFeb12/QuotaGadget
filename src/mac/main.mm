@@ -12,13 +12,7 @@ int main(int argc, char** argv) {
             std::vector<wchar_t*> pointers;
             for (int i = 0; i < argc; ++i) args.push_back(utf8ToWide(argv[i]));
             for (auto& arg : args) pointers.push_back(arg.data());
-            app->options = parseAppOptions(argc, pointers.data());
-            app->home = parentPath(app->options.config);
-            app->cache = joinPath(app->home, L"cache.json");
-            app->config = loadConfigFile(app->options.config);
-            loadCacheFile(app->cache, app->config);
-            app->schedule.emplace(nowEpochSeconds(), app->config.lastCliUpdateUtc,
-                                  app->config.cliUpdateRetryUtc, app->config.cliUpdateRetryMask);
+            app->model.emplace(parseAppOptions(argc, pointers.data()));
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
             NSApp.delegate = app;
             [NSApp run];

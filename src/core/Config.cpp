@@ -12,6 +12,12 @@
 namespace qg {
 
 namespace {
+#ifdef __APPLE__
+constexpr auto startupKey = "launchAtLogin";
+#else
+constexpr auto startupKey = "startWithWindows";
+#endif
+
 [[noreturn]] void bad() {
     fail("Invalid gadget data");
 }
@@ -39,6 +45,12 @@ AccountSpec accountFrom(const Json& j) {
     }
     bad();
 }
+Json timestamp(int64_t epoch) {
+    return epoch ? Json::str(formatIsoTimestamp(epoch)) : Json{};
+}
+Json nullableText(const std::string& value) {
+    return value.empty() ? Json{} : Json::str(value);
+}
 std::optional<double> coordinate(const Json& value) {
     if (value.kind == Json::Number) return value.number();
     return {};
@@ -50,6 +62,16 @@ AppConfig::AppConfig(AppConfig&&) noexcept = default;
 AppConfig& AppConfig::operator=(AppConfig&&) noexcept = default;
 AppConfig::~AppConfig() = default;
 
+bool AppConfig::hasAntigravity() const {
+    return std::any_of(rows.begin(), rows.end(), [](const AccountRow& row) {
+        return row.account.provider == ProviderKind::Antigravity;
+    });
+}
+
+std::vector<AccountRow>::iterator AppConfig::findAccount(const AccountSpec& account) {
+    return std::find_if(rows.begin(), rows.end(), [&](const AccountRow& row) { return row.account == account; });
+}
+
 AppConfig parseConfigJson(std::string_view text) {
     AppConfig c;
     if (text.starts_with("\xef\xbb\xbf")) text.remove_prefix(3);
@@ -59,18 +81,13 @@ AppConfig parseConfigJson(std::string_view text) {
         bad();
     for (const auto& item : root["accounts"].items()) {
         auto account = accountFrom(item);
-        if (std::any_of(c.rows.begin(), c.rows.end(), [&](const AccountRow& r) { return r.account == account; }))
-            bad();
+        if (c.findAccount(account) != c.rows.end()) bad();
         c.rows.push_back({std::move(account), {}});
     }
     c.left = coordinate(root["left"]);
     c.top = coordinate(root["top"]);
     c.alwaysOnTop = root["alwaysOnTop"].flag(true);
-#ifdef __APPLE__
-    c.startWithWindows = root["launchAtLogin"].flag();
-#else
-    c.startWithWindows = root["startWithWindows"].flag();
-#endif
+    c.launchAtStartup = root[startupKey].flag();
     c.compact = root["collapsed"].flag(root["compact"].flag());
     c.hidden = root["hidden"].flag();
     c.autoUpdateClis = root["autoUpdateClis"].flag(true);
@@ -101,19 +118,14 @@ Json serializeConfigJson(const AppConfig& c) {
     root.set("left", c.left ? Json::num(*c.left) : Json{});
     root.set("top", c.top ? Json::num(*c.top) : Json{});
     root.setFlag("alwaysOnTop", c.alwaysOnTop);
-#ifdef __APPLE__
-    root.setFlag("launchAtLogin", c.startWithWindows);
-#else
-    root.setFlag("startWithWindows", c.startWithWindows);
-#endif
+    root.setFlag(startupKey, c.launchAtStartup);
     root.setFlag("collapsed", c.compact);
     if (root["compact"].kind != Json::Null) root.setFlag("compact", c.compact);
     root.setFlag("hidden", c.hidden);
     root.setString("theme", c.theme);
     root.setFlag("autoUpdateClis", c.autoUpdateClis);
-    root.set("lastCliUpdateUtc", c.lastCliUpdateUtc ? Json::str(formatIsoTimestamp(c.lastCliUpdateUtc)) : Json{});
-    root.set("cliUpdateRetryUtc",
-             c.cliUpdateRetryUtc ? Json::str(formatIsoTimestamp(c.cliUpdateRetryUtc)) : Json{});
+    root.set("lastCliUpdateUtc", timestamp(c.lastCliUpdateUtc));
+    root.set("cliUpdateRetryUtc", timestamp(c.cliUpdateRetryUtc));
     root.setNumber("cliUpdateRetryMask", c.cliUpdateRetryMask);
     return root;
 }
@@ -141,8 +153,7 @@ void applyCacheJson(std::string_view text, AppConfig& c) {
                     if (auto t = parseIsoTimestamp(date.stringView())) q.resetExpiries.push_back(t);
             }
             if (q.fetchedEpoch && !q.windows.empty()) {
-                auto it = std::find_if(c.rows.begin(), c.rows.end(),
-                                       [&](const AccountRow& r) { return r.account == account; });
+                auto it = c.findAccount(account);
                 if (it != c.rows.end()) it->quota = std::move(q);
             }
         } catch (const std::exception&) {
@@ -164,12 +175,12 @@ std::string serializeCacheJson(const AppConfig& c) {
             Json win = Json::object();
             win.setString("Name", w.name);
             win.setNumber("UsedPercent", w.usedPercent);
-            win.set("ResetsAt", w.resetEpoch ? Json::str(formatIsoTimestamp(w.resetEpoch)) : Json{});
+            win.set("ResetsAt", timestamp(w.resetEpoch));
             windows.push(std::move(win));
         }
         entry.set("Windows", std::move(windows));
-        entry.set("Tier", q.tier.empty() ? Json{} : Json::str(q.tier));
-        entry.set("Email", q.email.empty() ? Json{} : Json::str(q.email));
+        entry.set("Tier", nullableText(q.tier));
+        entry.set("Email", nullableText(q.email));
         entry.setString("FetchedAt", formatIsoTimestamp(q.fetchedEpoch));
         Json resets;
         if (q.savedResets >= 0) {

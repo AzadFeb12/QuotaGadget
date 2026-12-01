@@ -96,7 +96,7 @@ std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, 
     if (stop.stop_requested() || !ownedProfilePath(home, account.profileDir)) return {};
     const auto path = joinPath(account.profileDir, L"auth.json");
     if (!isSafeIsolatedPath(path) || !fileExists(path)) return {};
-    const auto auth = parseFileBytes(readFileBytes(path));
+    const auto auth = readJsonFile(path);
     const auto expectedAccount = auth["tokens"]["account_id"].stringView();
     if (expectedAccount.empty()) return {};
 
@@ -108,7 +108,7 @@ std::optional<AccountQuota> provider::fetchCodexCli(const AccountSpec& account, 
     const auto result =
         runHiddenProcess(findProviderCli(ProviderKind::Codex), ProcessMode::Usage, account.profileDir,
                          {{L"CODEX_HOME", account.profileDir}, {L"OPENAI_API_KEY", L""}, {L"CODEX_API_KEY", L""}},
-                         L"app-server --listen stdio://", stop, GetTickCount64() + 20000, &handshake);
+                         L"app-server --listen stdio://", stop, steadyMillis() + 20000, &handshake);
     if (!result || stop.stop_requested()) return {};
     const auto json = Json::parse(*result);
     const auto reportedAccount = json["accountId"].stringView();
@@ -168,7 +168,7 @@ bool provider::signInCodex(const std::wstring& cli, const std::wstring& profile,
 
 #ifdef _WIN32
 std::optional<std::string> provider::runCodexUpdate(const std::wstring& cli, const std::wstring& dir,
-                                                    CancelToken stop, ULONGLONG deadline) {
+                                                    CancelToken stop, uint64_t deadline) {
     if (!equalPath(fileName(cli), L"codex.cmd") ||
         !fileExists(joinPath(dir, L"node_modules/@openai/codex/bin/codex.js")))
         return runHiddenProcess(cli, ProcessMode::Update, dir, {}, L"update", stop, deadline);

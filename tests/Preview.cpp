@@ -64,7 +64,7 @@ void savePreviewPng(Renderer& renderer, const Layout& layout, const std::wstring
     // Composite the glass over a neutral desktop while keeping the corners transparent.
     ComPtr<ID2D1SolidColorBrush> backdrop;
     check(target->CreateSolidColorBrush(
-        paletteColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
+        d2dColor(layout.light ? Ink::LightTaskbar : Ink::DarkTaskbar, layout.light), &backdrop));
     target->SetTransform(D2D1::Matrix3x2F::Translation(-x, -y));
     target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius), backdrop.Get());
     auto hr = renderer.draw(target.Get(), layout);
@@ -90,10 +90,10 @@ void saveTooltipPreview(Renderer& renderer, Surface& surface, const AppConfig& c
     const auto popup = makeTooltipLayout(surface, formatAccountTooltip(config.rows[1], view.now), view.light, 1000, 800);
     const auto pixels = [](float dip) { return static_cast<LONG>(std::ceil(dip * 2)); };
     const LONG x = config.compact ? 200 : 1400, y = 200;
-    const RECT owner{x, y, x + pixels(card.width), y + pixels(card.height)};
+    const ScreenEdges<LONG> owner{x, y, x + pixels(card.width), y + pixels(card.height)};
     const auto mode = config.compact ? TooltipPlacement::HorizontalBar : TooltipPlacement::SideWing;
-    const auto origin = tooltipOrigin(owner, {0, 0, 2000, 1600}, {}, {pixels(popup.width), pixels(popup.height)},
-                                      pixels(8), mode);
+    const auto origin = placeTooltipOrigin(owner, {0, 0, 2000, 1600}, {}, pixels(popup.width), pixels(popup.height),
+                                           pixels(8), mode);
     savePreviewPng(renderer, card, path, &popup, {(origin.x - x) / 2.0f, (origin.y - y) / 2.0f});
 }
 } // namespace
@@ -159,7 +159,7 @@ int renderAllPreviews(const std::wstring& directory) {
                 const auto card = makeLayout(config, view);
                 savePreviewPng(renderer, card, joinPath(directory, name));
                 if (!compact) {
-                    const auto bar = makeHoverBarLayout(light, false, 0);
+                    const auto bar = makeHoverBarLayout(light, false, compact, 0);
                     savePreviewPng(renderer, card, joinPath(directory, prefix + L"radial-hover.png"), &bar,
                                    {card.width - bar.width, -bar.height});
                 }

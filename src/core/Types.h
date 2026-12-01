@@ -56,6 +56,8 @@ struct AccountRow {
     AccountQuota quota;
 };
 
+bool sameAccountEmail(const std::string&, const std::string&);
+
 enum class QuotaPeriod { FiveHour, Weekly, Other };
 QuotaPeriod quotaPeriod(std::string_view name);
 std::string_view quotaPool(std::string_view name);

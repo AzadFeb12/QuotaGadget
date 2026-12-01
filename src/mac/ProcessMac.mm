@@ -11,7 +11,7 @@
 #include <map>
 #include <poll.h>
 #include <spawn.h>
-#include <sstream>
+#include <string_view>
 #include <sys/sysctl.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -19,12 +19,17 @@
 namespace qg {
 std::wstring cliSearchPath() {
     std::vector<std::wstring> dirs;
-    auto add = [&](std::wstring dir) {
+    auto add = [&](std::wstring_view dir) {
         if (dir.starts_with(L'/') && dir.find(L':') == dir.npos && std::find(dirs.begin(), dirs.end(), dir) == dirs.end())
-            dirs.push_back(std::move(dir));
+            dirs.emplace_back(dir);
     };
-    std::wistringstream path(environment(L"PATH"));
-    for (std::wstring dir; std::getline(path, dir, L':');) add(dir);
+    const auto path = environment(L"PATH");
+    for (std::wstring_view remaining(path); !remaining.empty();) {
+        const auto colon = remaining.find(L':');
+        add(remaining.substr(0, colon));
+        if (colon == remaining.npos) break;
+        remaining.remove_prefix(colon + 1);
+    }
     add(L"/opt/homebrew/bin");
     add(L"/usr/local/bin");
     const auto home = environment(L"HOME");
@@ -36,7 +41,7 @@ std::wstring cliSearchPath() {
             if (item.directory) bins.push_back(joinPath(joinPath(versions, item.name), L"bin"));
         });
         std::sort(bins.rbegin(), bins.rend());
-        for (auto& bin : bins) add(std::move(bin));
+        for (const auto& bin : bins) add(bin);
     }
     add(L"/usr/bin");
     add(L"/bin");
@@ -164,13 +169,20 @@ bool nodeInUse(pid_t pid, ProviderKind provider) {
 
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
                                             Environment env, const wchar_t* arguments, CancelToken stop,
-                                            ULONGLONG deadline, const RpcHandshake* rpc) {
-    if (cli.empty() || stop.stop_requested() || (deadline && GetTickCount64() >= deadline)) return {};
-    if (!deadline) deadline = GetTickCount64() + (mode == ProcessMode::Usage ? 90000 : 600000);
+                                            uint64_t deadline, const RpcHandshake* rpc) {
+    if (cli.empty() || stop.stop_requested() || (deadline && steadyMillis() >= deadline)) return {};
+    if (!deadline) deadline = steadyMillis() + (mode == ProcessMode::Usage ? 90000 : 600000);
     std::vector<std::string> args{wideToUtf8(cli)};
     // Callers pass fixed, whitespace-separated switches. The executable path and cwd are always separate.
-    std::istringstream words(wideToUtf8(arguments));
-    for (std::string word; words >> word;) args.push_back(std::move(word));
+    constexpr auto spaces = L" \t\n\r\f\v";
+    std::wstring_view words(arguments);
+    for (auto start = words.find_first_not_of(spaces); start != words.npos; start = words.find_first_not_of(spaces)) {
+        words.remove_prefix(start);
+        const auto end = words.find_first_of(spaces);
+        args.push_back(wideToUtf8(words.substr(0, end)));
+        if (end == words.npos) break;
+        words.remove_prefix(end);
+    }
     auto argv = pointers(args);
     auto variables = childEnvironment(env);
     auto envp = pointers(variables);
@@ -200,7 +212,7 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     int expected = 1, status{};
     const bool update = mode == ProcessMode::Update || mode == ProcessMode::Version;
     while (!stop.stop_requested()) {
-        const auto now = GetTickCount64();
+        const auto now = steadyMillis();
         if (now >= deadline) return {};
         pollfd fds[]{{output.end[0], POLLIN, 0}, {outgoing.empty() ? -1 : input.end[1], POLLOUT, 0},
                      {stop.event(), POLLIN, 0}};
@@ -250,6 +262,10 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
         return bytes;
     }
     return {};
+}
+
+bool liveProcess(int64_t pid) {
+    return pid > 0 && pid <= INT_MAX && (kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM);
 }
 
 bool matchesProcess(ProviderKind provider, std::wstring_view image) {

@@ -208,7 +208,7 @@ struct Renderer::State {
         }
         const auto r = bounds(e.rect);
         if (e.mark == Mark::Codex) {
-            brush->SetColor(paletteColor(Ink::Primary, light));
+            brush->SetColor(d2dColor(Ink::Primary, light));
             auto aa = target->GetAntialiasMode();
             target->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
             target->FillOpacityMask(iconBitmap, brush.Get(), D2D1_OPACITY_MASK_CONTENT_GRAPHICS, &r, nullptr);
@@ -224,7 +224,7 @@ struct Renderer::State {
             target->FillRoundedRectangle(rounded(r, e.radius + spread), brush.Get());
         }
         // Occlude sibling text while the lifted row crosses it.
-        auto base = paletteColor(Ink::Glass, light);
+        auto base = d2dColor(Ink::Glass, light);
         base.a = 1;
         brush->SetColor(base);
         target->FillRoundedRectangle(rounded(e.rect, e.radius), brush.Get());
@@ -234,7 +234,7 @@ struct Renderer::State {
         target->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
         if (layout.glass) {
             brush->SetOpacity(1);
-            brush->SetColor(paletteColor(Ink::Glass, light));
+            brush->SetColor(d2dColor(Ink::Glass, light));
             target->FillRoundedRectangle(rounded({0, 0, layout.width, layout.height}, layout.cornerRadius),
                                          brush.Get());
         }
@@ -252,7 +252,7 @@ struct Renderer::State {
                     (e.rect.y + e.rect.h < layout.viewport.y || e.rect.y > layout.viewport.y + layout.viewport.h ||
                      e.rect.x + e.rect.w < layout.viewport.x || e.rect.x > layout.viewport.x + layout.viewport.w))
                     continue;
-                brush->SetColor(e.rgb ? D2D1::ColorF(*e.rgb) : paletteColor(e.ink, light));
+                brush->SetColor(e.rgb ? D2D1::ColorF(*e.rgb) : d2dColor(e.ink, light));
                 brush->SetOpacity(e.opacity);
                 switch (e.mark) {
                 case Mark::Text:

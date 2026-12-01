@@ -52,9 +52,9 @@ void filesAndFlags(const Fixture& f) {
             "reject cache path collision");
     writeFileAtomic(path, R"({"accounts":[],"future":"kept"})");
     auto config = loadConfigFile(path);
-    config.startWithWindows = true;
+    config.launchAtStartup = true;
     saveConfigFile(path, config);
-    require(loadConfigFile(path).startWithWindows && Json::parse(readFileBytes(path))["future"].text() == "kept",
+    require(loadConfigFile(path).launchAtStartup && Json::parse(readFileBytes(path))["future"].text() == "kept",
             "persist login setting and unknown fields");
     struct stat info{};
     require(!stat(wideToUtf8(path).c_str(), &info) && (info.st_mode & 0777) == 0600, "private file mode");
@@ -103,23 +103,23 @@ printf '%s\n' '{"id":2,"result":{"answer":42}}'
         if (json["ok"].flag()) return "query";
         return {};
     }};
-    auto answer = runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", {}, GetTickCount64() + 5000, &rpc);
+    auto answer = runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", {}, steadyMillis() + 5000, &rpc);
     require(answer && Json::parse(*answer)["answer"].number() == 42, "exchange RPC lines and skip notifications");
 
     script("(/bin/sleep 1; echo escaped > child-finished) &\necho yes > ready\nwait\n");
     CancelSource cancel;
     auto result = std::async(std::launch::async, [&] {
-        return runHiddenProcess(cli, ProcessMode::Update, f.root, {}, L"", cancel.token(), GetTickCount64() + 5000);
+        return runHiddenProcess(cli, ProcessMode::Update, f.root, {}, L"", cancel.token(), steadyMillis() + 5000);
     });
-    const auto until = GetTickCount64() + 3000;
+    const auto until = steadyMillis() + 3000;
     const auto ready = joinPath(f.root, L"ready");
-    while (!fileExists(ready) && GetTickCount64() < until) CancelToken{}.wait(10);
+    while (!fileExists(ready) && steadyMillis() < until) CancelToken{}.wait(10);
     cancel.requestStop();
     require(fileExists(ready) && !result.get() && cancel.token().wait(1000), "interrupt running process");
     script("exec /bin/sleep 3\n");
-    const auto start = GetTickCount64();
+    const auto start = steadyMillis();
     require(!runHiddenProcess(cli, ProcessMode::Usage, f.root, {}, L"", {}, start + 100) &&
-                GetTickCount64() - start < 2000, "enforce subprocess deadline");
+                steadyMillis() - start < 2000, "enforce subprocess deadline");
     CancelToken{}.wait(1050);
     require(!fileExists(joinPath(f.root, L"child-finished")), "stop cancelled subprocess descendants");
     require(matchesProcess(ProviderKind::Codex, L"codex-aarch64-apple-darwin") &&

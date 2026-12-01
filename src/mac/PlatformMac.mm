@@ -94,15 +94,16 @@ std::wstring userHome() {
 }
 } // namespace
 
-uint64_t GetTickCount64() noexcept {
+uint64_t steadyMillis() noexcept {
     using namespace std::chrono;
     return duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
+
 bool CancelToken::wait(unsigned milliseconds) const noexcept {
-    const auto until = GetTickCount64() + milliseconds;
+    const auto until = steadyMillis() + milliseconds;
     pollfd fd{reader, POLLIN, 0};
     while (!stop_requested()) {
-        const auto now = GetTickCount64();
+        const auto now = steadyMillis();
         if (now >= until) break;
         if (poll(&fd, 1, static_cast<int>(std::min<uint64_t>(until - now, INT_MAX))) < 0 && errno != EINTR)
             break;
@@ -166,6 +167,12 @@ std::wstring randomPathId() {
 bool fileExists(const std::wstring& path) {
     struct stat entry{};
     return !path.empty() && stat(native(path).c_str(), &entry) == 0 && S_ISREG(entry.st_mode);
+}
+bool isExecutable(const std::wstring& path) {
+    return fileExists(path) && access(native(path).c_str(), X_OK) == 0;
+}
+bool createNewDirectory(const std::wstring& path) {
+    return mkdir(native(path).c_str(), 0700) == 0;
 }
 bool directoryExists(const std::wstring& path) {
     struct stat entry{};
@@ -270,7 +277,7 @@ void writeFileAtomic(const std::wstring& path, std::string_view data) {
     invalidPath();
 }
 
-bool setLaunchAtLogin(bool enable) {
+bool setLaunchAtStartup(bool enable) {
     SMAppService* service = SMAppService.mainAppService;
     if (enable && service.status == SMAppServiceStatusEnabled) return true;
     if (!enable && service.status == SMAppServiceStatusNotRegistered) return true;

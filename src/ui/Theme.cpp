@@ -24,43 +24,26 @@ uint32_t quotaGradient(bool light, float fraction, bool arcStroke) {
     return rgb;
 }
 
-#ifdef _WIN32
-D2D1_COLOR_F paletteColor(Ink ink, bool light) {
-    using D2D1::ColorF;
-#else
 ColorF paletteColor(Ink ink, bool light) {
-#endif
-    switch (ink) {
-    case Ink::Glass:
-        return light ? ColorF(0xfafbfe, .88f) : ColorF(0x16181e, .86f);
-    case Ink::Primary:
-        return ColorF(light ? 0x14171f : 0xf3f5f8);
-    case Ink::Secondary:
-        return light ? ColorF(0x0f172a, .54f) : ColorF(0xffffff, .52f);
-    // Small text needs more contrast than the muted control glyphs on light glass.
-    case Ink::SecondaryText:
-        return light ? ColorF(0x0f172a, .69f) : ColorF(0xffffff, .52f);
-    case Ink::Divider:
-        return ColorF(light ? 0x0f172a : 0xffffff, .07f);
-    case Ink::Elevated:
-        return ColorF(0xffffff, light ? .92f : .15f);
-    case Ink::Tonal:
-        return light ? ColorF(0x0f172a, .06f) : ColorF(0xffffff, .08f);
-    case Ink::Track:
-        return light ? ColorF(0x0f172a, .10f) : ColorF(0x03060b, .36f);
-    case Ink::Accent:
-        return ColorF(light ? 0x003cff : 0x38bdf8);
-    case Ink::DarkTaskbar:
-        return ColorF(0x1c1f27);
-    case Ink::LightTaskbar:
-        return ColorF(0xeef2f8);
-    case Ink::DarkInk:
-        return ColorF(0x14171f);
-    case Ink::LightInk:
-        return ColorF(0xf8fafc);
-    default:
-        return ColorF(0xffffff);
-    }
+    // Dark and light swatches in Ink order. Secondary text has more contrast on light glass.
+    static constexpr ColorF palette[][2] = {
+        {{0x16181e, .86f}, {0xfafbfe, .88f}},  // Glass
+        {{0xf3f5f8},       {0x14171f}},        // Primary
+        {{0xffffff, .52f}, {0x0f172a, .54f}},  // Secondary
+        {{0xffffff, .52f}, {0x0f172a, .69f}},  // SecondaryText
+        {{0x03060b, .36f}, {0x0f172a, .10f}},  // Track
+        {{0xffffff, .07f}, {0x0f172a, .07f}},  // Divider
+        {{0xffffff, .15f}, {0xffffff, .92f}},  // Elevated
+        {{0x38bdf8},       {0x003cff}},        // Accent
+        {{0xffffff, .08f}, {0x0f172a, .06f}},  // Tonal
+        {{0xffffff},       {0xffffff}},        // White
+        {{0x1c1f27},       {0x1c1f27}},        // DarkTaskbar
+        {{0xeef2f8},       {0xeef2f8}},        // LightTaskbar
+        {{0x14171f},       {0x14171f}},        // DarkInk
+        {{0xf8fafc},       {0xf8fafc}},        // LightInk
+    };
+    const auto index = static_cast<size_t>(ink);
+    return index < std::size(palette) ? palette[index][light] : ColorF(0xffffff);
 }
 
 } // namespace qg

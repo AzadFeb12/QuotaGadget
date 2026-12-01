@@ -21,7 +21,7 @@ enum class Action {
     AddAntigravity,
     Cancel,
     AlwaysOnTop,
-    StartWithWindows,
+    ToggleStartup,
     ThemeAuto,
     ThemeDark,
     ThemeLight,

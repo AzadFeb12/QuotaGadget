@@ -17,10 +17,11 @@ struct RpcHandshake {
 
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
                                             Environment env, const wchar_t* arguments, CancelToken stop,
-                                            ULONGLONG deadline = 0, const RpcHandshake* rpc = nullptr);
+                                            uint64_t deadline = 0, const RpcHandshake* rpc = nullptr);
 
 bool matchesProcess(ProviderKind provider, std::wstring_view image);
 bool matchesCodexNode(std::wstring_view commandLine);
+bool liveProcess(int64_t pid);
 bool isProviderCliInUse(ProviderKind provider);
 
 } // namespace qg

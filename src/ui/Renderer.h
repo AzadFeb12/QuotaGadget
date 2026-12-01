@@ -6,6 +6,11 @@
 
 namespace qg {
 
+inline D2D1_COLOR_F d2dColor(Ink ink, bool light) {
+    const auto color = paletteColor(ink, light);
+    return {color.r, color.g, color.b, color.a};
+}
+
 class Renderer {
 public:
     Renderer();

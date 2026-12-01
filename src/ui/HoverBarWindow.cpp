@@ -1,20 +1,13 @@
 #include "HoverBarWindow.h"
-#include "LayoutBuilder.h"
-#ifdef _WIN32
 #include <windowsx.h>
-#endif
 #include <algorithm>
 #include <cmath>
 
 namespace qg {
 namespace {
-#ifdef _WIN32
 constexpr wchar_t hoverBarClass[] = L"QuotaGadget.HoverBar";
-#endif
-constexpr float barWidth = 76, barHeight = 26;
 }
 
-#ifdef _WIN32
 HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG height) {
     const LONG x = std::clamp(card.right - width, work.left, std::max(work.left, work.right - width));
     const bool below = card.top - height < work.top;
@@ -23,38 +16,6 @@ HoverBarPlacement placeHoverBarRect(RECT card, RECT work, LONG width, LONG heigh
     return {{x, y, x + width, y + height}, below};
 }
 
-#endif
-
-Layout makeHoverBarLayout(bool light, bool below, float spin, Action hoveredAction) {
-    View view;
-    view.light = light;
-    view.spin = spin;
-    Builder bar(view);
-    bar.out.width = barWidth;
-    bar.out.height = barHeight;
-    bar.out.glass = false;
-    const float y = below ? 4.0f : 0.0f;
-    bar.box({0, y, barWidth, 22}, Ink::Glass, 11);
-
-    struct Control {
-        Mark mark;
-        Action action;
-        const wchar_t* label;
-    };
-    constexpr Control controls[] = {{Mark::Refresh, Action::Refresh, L"Refresh"},
-                                    {Mark::Collapse, Action::ToggleCompact, L"Compact"},
-                                    {Mark::Gear, Action::Settings, L"Settings"}};
-    float x = 5;
-    for (const auto& control : controls) {
-        if (hoveredAction == control.action)
-            bar.box({x + 1, y + 2, 20, 18}, light ? Ink::Tonal : Ink::Elevated, 7);
-        bar.control({x, y, 22, 22}, control.mark, control.action, control.label);
-        x += 22;
-    }
-    return std::move(bar.out);
-}
-
-#ifdef _WIN32
 HoverBarWindow::~HoverBarWindow() {
     if (window) DestroyWindow(window);
 }
@@ -66,7 +27,7 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
         !GetMonitorInfoW(MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST), &monitor))
         return;
     const auto size = [scaleDpi](float dip) { return std::lround(dip * scaleDpi / 96.0f); };
-    const auto next = placeHoverBarRect(card, monitor.rcWork, size(barWidth), size(barHeight));
+    const auto next = placeHoverBarRect(card, monitor.rcWork, size(hoverBarWidth), size(hoverBarHeight));
     const auto& r = next.rect;
     const bool reposition = !showing || !EqualRect(&r, &placement.rect) || topmost != onTop;
     const bool restyle = !window || layout.light != light;
@@ -91,7 +52,7 @@ void HoverBarWindow::show(HWND parent, UINT scaleDpi, bool light, float angle, b
     placement = next;
     dpi = scaleDpi;
     spin = angle;
-    layout = makeHoverBarLayout(light, next.below, spin, hovered);
+    layout = makeHoverBarLayout(light, next.below, false, spin, hovered);
     if (paint(reposition) && !showing) {
         showing = true;
         ShowWindow(window, SW_SHOWNOACTIVATE);
@@ -138,7 +99,7 @@ LRESULT HoverBarWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             if (action != hovered) {
                 tooltip.hide();
                 hovered = action;
-                layout = makeHoverBarLayout(layout.light, placement.below, spin, hovered);
+                layout = makeHoverBarLayout(layout.light, placement.below, false, spin, hovered);
                 if (!paint()) return 0;
             }
             TRACKMOUSEEVENT track{sizeof(track), TME_LEAVE, window, HOVER_DEFAULT};
@@ -159,7 +120,7 @@ LRESULT HoverBarWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             pressed = Action::Surface;
             if (hovered != Action::Surface) {
                 hovered = Action::Surface;
-                layout = makeHoverBarLayout(layout.light, placement.below, spin, hovered);
+                layout = makeHoverBarLayout(layout.light, placement.below, false, spin, hovered);
                 paint();
             }
             SendMessageW(owner, pointer, FALSE, 0);
@@ -202,5 +163,4 @@ LRESULT CALLBACK HoverBarWindow::proc(HWND window, UINT msg, WPARAM wp, LPARAM l
     }
 }
 
-#endif
 } // namespace qg

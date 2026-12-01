@@ -67,7 +67,8 @@ PrimaryWindows primaryWindows(const AccountRow& row) {
 }
 struct GadgetBuilder : Builder {
     const AppConfig& cfg;
-    GadgetBuilder(const AppConfig& config, const View& view) : Builder(view), cfg(config) {}
+    const View& v;
+    GadgetBuilder(const AppConfig& config, const View& view) : Builder(view.light), cfg(config), v(view) {}
     void quotaPercent(Rect r, const QuotaWindow& w, Align align, float size = 12) {
         auto& pct = text(r, percent(w), size, Ink::Primary, true, align);
         pct.mono = true;
@@ -188,7 +189,7 @@ struct GadgetBuilder : Builder {
             text({11, y, 134, 28}, L"Add an account in Settings", 11, Ink::SecondaryText);
             y += 28;
         }
-        vertical(firstRow - 4, y + 12);
+        vertical(firstRow - 4, y + 12, v);
     }
     void compact() {
         constexpr float pitch = 61;
@@ -299,6 +300,37 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
         tip += utf8ToWide(quota.error);
     }
     return tip;
+}
+
+std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now) {
+    std::wstring result = L"Quota";
+    for (size_t i = 0; i < rows.size() && result.size() < 127; ++i) {
+        const auto& row = rows[i];
+        result += L'\n';
+        result += utf8ToWide(shortAccountLabel(rows, i));
+        result += L' ';
+        if (row.quota.windows.empty()) {
+            result += L"—";
+            continue;
+        }
+        int64_t next = 0;
+        forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
+            result += quotaWindowLabel(w.name);
+            result += L' ';
+            appendNumber(result, remainingPercent(w));
+            result += L"% ";
+            if (w.resetEpoch > now && (!next || w.resetEpoch < next)) next = w.resetEpoch;
+        });
+        if (next) {
+            const auto stamp = timeText(localTime(next), L"%a %H:%M");
+            if (!stamp.empty()) {
+                result += L"· ";
+                result += stamp;
+            }
+        }
+    }
+    if (result.size() > 127) result.resize(127);
+    return result;
 }
 
 MenuItems buildTrayContextMenu(bool visible, bool compact) {

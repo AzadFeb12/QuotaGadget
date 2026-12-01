@@ -4,10 +4,9 @@
 
 namespace qg {
 
-#ifdef __APPLE__
-bool setLaunchAtLogin(bool enable);
-#else
-bool setWindowsStartup(bool enable);
+bool setLaunchAtStartup(bool enable);
+
+#ifdef _WIN32
 bool systemUsesLightTheme(const wchar_t* value);
 
 class TrayIcon {

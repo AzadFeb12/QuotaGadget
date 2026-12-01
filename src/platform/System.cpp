@@ -5,7 +5,7 @@
 
 namespace qg {
 
-bool setWindowsStartup(bool enable) {
+bool setLaunchAtStartup(bool enable) {
     constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     RegKeyHandle key;
     if (RegCreateKeyExW(HKEY_CURRENT_USER, runKey, 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key.value, nullptr) !=

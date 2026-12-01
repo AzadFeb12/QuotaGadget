@@ -18,8 +18,8 @@ Mark providerMark(ProviderKind p) {
     if (p == ProviderKind::Codex) return Mark::Codex;
     return p == ProviderKind::Claude ? Mark::Claude : Mark::Antigravity;
 }
-Builder::Builder(const View& view) : v(view) {
-    out.light = v.light;
+Builder::Builder(bool light) {
+    out.light = light;
 }
 Item& Builder::add(Mark mark, Rect r, Ink ink, float radius) {
     auto& e = out.items.emplace_back();
@@ -44,15 +44,15 @@ Item& Builder::text(Rect r, std::wstring_view value, float size, Ink ink, bool b
 void Builder::region(Rect r, Action action, std::wstring_view tip, int i) {
     out.regions.push_back({r, {action, i, tip}, clipped});
 }
-void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip) {
-    add(m, r, Ink::Secondary).angle = m == Mark::Refresh ? v.spin : 0;
+void Builder::control(Rect r, Mark m, Action a, const wchar_t* tip, float angle) {
+    add(m, r, Ink::Secondary).angle = angle;
     region(r, a, tip);
 }
 void Builder::chip(Rect r, std::wstring_view name, Ink ink) {
     box(r, Ink::Tonal, r.h / 2);
     text(r, name, 10.5f, ink, true, Align::Center);
 }
-void Builder::vertical(float clipTop, float contentHeight) {
+void Builder::vertical(float clipTop, float contentHeight, const View& v) {
     out.height = std::min(contentHeight, std::max(94.0f, v.maxHeight));
     out.viewport = {0, clipTop, out.width, out.height - clipTop - 4};
     out.maxScroll = contentHeight - out.height;

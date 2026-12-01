@@ -78,33 +78,29 @@ void hideChild(NSPanel* p) {
     [self.window makeFirstResponder:self];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     pressed = drawing->hit(p.x, p.y);
-    if (!isBar && event.clickCount == 2 && drawing->togglesOnDoubleClick(p.x, p.y, owner->state.face)) {
+    if (!isBar && event.clickCount == 2 && drawing->togglesOnDoubleClick(p.x, p.y, owner->model->view.face)) {
         pressed = {};
         [owner activate:{Action::ToggleCompact, -1, {}}];
     } else if (pressed.action == Action::ReorderAccount) {
         const auto i = pressed.index;
-        grab = p.y - drawing->cards.at(i).y - owner->state.reorder.offset(i);
-        owner->state.reorder.begin(owner->config.rows.size(), i);
+        grab = p.y - drawing->cards.at(i).y - owner->model->view.reorder.offset(i);
+        owner->model->view.reorder.begin(owner->model->config.rows.size(), i);
         [owner animate];
     }
 }
 - (void)mouseDragged:(NSEvent*)event {
     auto owner = app;
-    if (owner->state.reorder.dragging() && !drawing->cards.empty()) {
+    if (owner->model->view.reorder.dragging() && !drawing->cards.empty()) {
         NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-        owner->state.reorder.move(p.y - drawing->cards.front().y, grab, GetTickCount64());
+        owner->model->view.reorder.move(p.y - drawing->cards.front().y, grab, steadyMillis());
         [owner arrange];
     }
 }
 - (void)mouseUp:(NSEvent*)event {
     auto owner = app;
-    auto& drag = owner->state.reorder;
+    auto& drag = owner->model->view.reorder;
     if (drag.dragging()) {
-        const int from = drag.lifted(), to = drag.target();
-        ReorderState::moveToSlot(owner->config.rows, from, to);
-        BOOL saved = [owner save];
-        if (!saved) ReorderState::moveToSlot(owner->config.rows, to, from);
-        drag.finish(saved, GetTickCount64());
+        owner->model->commitAccountReorder(steadyMillis());
         [owner arrange];
     } else {
         const NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
@@ -116,12 +112,12 @@ void hideChild(NSPanel* p) {
 - (void)cancelOperation:(id)sender {
     (void)sender;
     auto owner = app;
-    if (owner->state.reorder.dragging()) {
-        owner->state.reorder.finish(false, GetTickCount64());
+    if (owner->model->view.reorder.dragging()) {
+        owner->model->view.reorder.finish(false, steadyMillis());
         pressed = {};
         [owner animate];
         [owner arrange];
-    } else if (owner->state.face == Face::Settings) [owner activate:{Action::Done, -1, {}}];
+    } else if (owner->model->view.face == Face::Settings) [owner activate:{Action::Done, -1, {}}];
     else [owner closeCard];
 }
 - (void)keyDown:(NSEvent*)event {
@@ -131,9 +127,9 @@ void hideChild(NSPanel* p) {
 - (void)scrollWheel:(NSEvent*)event {
     auto owner = app;
     auto delta = event.scrollingDeltaY;
-    if (owner->config.compact && owner->state.face == Face::Gadget && fabs(event.scrollingDeltaX) > fabs(delta))
+    if (owner->model->config.compact && owner->model->view.face == Face::Gadget && fabs(event.scrollingDeltaX) > fabs(delta))
         delta = event.scrollingDeltaX;
-    owner->state.scroll -= delta * (event.hasPreciseScrollingDeltas ? 1 : 12);
+    owner->model->view.scroll -= delta * (event.hasPreciseScrollingDeltas ? 1 : 12);
     [owner arrange];
     [owner pointerChanged];
 }
@@ -170,8 +166,7 @@ void hideChild(NSPanel* p) {
     DrawingView* tip = [DrawingView new];
     tip->drawing = &detail;
     tooltip = panel(tip, NO);
-    state.cliUpdateAvailable = !options.isolated;
-    if (options.noTray) {
+    if (model->options.noTray) {
         isolatedPanel = panel(effect, YES);
         [self arrange];
         [isolatedPanel center];
@@ -191,7 +186,7 @@ void hideChild(NSPanel* p) {
         popover.contentViewController.view = effect;
         [self arrange];
     }
-    if (!fileExists(options.config) && !options.isolated) [self startJob:DiscoverResult{}];
+    if (!fileExists(model->options.config) && !model->options.isolated) [self startJob:DiscoverResult{}];
     [self refresh:NO];
     nextRefresh = nowEpochSeconds() + 300;
     timer = [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer* t) {
@@ -207,9 +202,9 @@ void hideChild(NSPanel* p) {
 - (void)animate {
     if (animation) return;
     animation = [NSTimer timerWithTimeInterval:1./30 repeats:YES block:^(NSTimer* t) {
-        bool moving = self->state.reorder.advance(GetTickCount64());
+        bool moving = self->model->view.reorder.advance(steadyMillis());
         bool spinning = self->barPanel.visible && !self->jobs.empty();
-        self->state.spin = spinning ? std::fmod(self->state.spin + 12.f, 360.f) : 0;
+        self->model->view.spin = spinning ? std::fmod(self->model->view.spin + 12.f, 360.f) : 0;
         if (!moving && !spinning) {
             [t invalidate];
             self->animation = nil;
@@ -220,6 +215,8 @@ void hideChild(NSPanel* p) {
 }
 - (void)arrange {
     if (!card || closing) return;
+    auto& state = model->view;
+    const auto& config = model->config;
     auto screen = statusItem.button.window.screen ?: card.window.screen ?: NSScreen.mainScreen;
     NSRect work = screen.visibleFrame;
     state.maxWidth = std::max(95., work.size.width - 32);
@@ -248,6 +245,8 @@ void hideChild(NSPanel* p) {
         hideChild(tooltip);
         return;
     }
+    auto& state = model->view;
+    const auto& config = model->config;
     NSPoint mouse = NSEvent.mouseLocation;
     NSPoint inCard = [card convertPoint:[card.window convertPointFromScreen:mouse] fromView:nil];
     const bool inside = NSPointInRect(inCard, card.bounds);
@@ -264,7 +263,7 @@ void hideChild(NSPanel* p) {
     if (state.face == Face::Gadget && (inside || inBar)) {
         const NSPoint p = [bar convertPoint:[barPanel convertPointFromScreen:mouse] fromView:nil];
         auto action = inBar ? toolbar.hit(p.x, p.y).action : Action::Surface;
-        toolbar = makeMacHoverBarLayout(state.light, config.compact, state.spin, action);
+        toolbar = makeHoverBarLayout(state.light, true, config.compact, state.spin, action);
         NSRect r = NSMakeRect(std::clamp(NSMaxX(owner) - toolbar.width, NSMinX(work), NSMaxX(work) - toolbar.width),
                               std::max(NSMinY(work), NSMinY(owner) - toolbar.height), toolbar.width, toolbar.height);
         [barPanel setFrame:r display:YES];
@@ -299,8 +298,8 @@ void hideChild(NSPanel* p) {
 }
 - (void)popoverDidClose:(NSNotification*)notification {
     (void)notification;
-    state.reorder = {};
-    state.hoveredRow = -1;
+    model->view.reorder.clear();
+    model->view.hoveredRow = -1;
     hideChild(tooltip);
     hideChild(barPanel);
 }
@@ -315,7 +314,7 @@ void hideChild(NSPanel* p) {
 - (void)quickMenu:(NSEvent*)event inView:(NSView*)source {
     hideChild(tooltip);
     auto menu = [NSMenu new];
-    for (const auto& entry : macQuickMenu(config.compact)) {
+    for (const auto& entry : macQuickMenu(model->config.compact)) {
         auto item = [menu addItemWithTitle:stringValue(entry.label) action:@selector(menuAction:) keyEquivalent:@""];
         item.target = self;
         item.tag = static_cast<NSInteger>(entry.action);
@@ -330,24 +329,17 @@ void hideChild(NSPanel* p) {
     switch (hit.action) {
     case Action::Refresh: [self refresh:YES]; break;
     case Action::ToggleCompact:
-        config.compact = !config.compact;
-        if (![self save]) config.compact = !config.compact;
+        model->toggleSetting(model->config.compact);
         [[fallthrough]];
     case Action::Settings:
     case Action::Done:
-        state.face = hit.action == Action::Settings ? Face::Settings : Face::Gadget;
-        state.scroll = 0;
-        state.reorder = {};
+        model->view.face = hit.action == Action::Settings ? Face::Settings : Face::Gadget;
+        model->view.scroll = 0;
+        model->view.reorder.clear();
         [self showCard];
         break;
     case Action::Remove:
-        if (hit.index >= 0 && static_cast<size_t>(hit.index) < config.rows.size()) {
-            state.reorder = {};
-            auto removed = std::move(config.rows[hit.index]);
-            config.rows.erase(config.rows.begin() + hit.index);
-            if ([self save]) [self saveCache];
-            else config.rows.insert(config.rows.begin() + hit.index, std::move(removed));
-        }
+        model->removeAccountRow(hit.index);
         break;
     case Action::AddCodex: [self add:ProviderKind::Codex]; break;
     case Action::AddClaude: [self add:ProviderKind::Claude]; break;
@@ -355,32 +347,18 @@ void hideChild(NSPanel* p) {
     case Action::Cancel:
         for (const auto& j : jobs)
             if (std::holds_alternative<AddAccountResult>(j->result)) j->cancel.requestStop();
-        state.status = L"Cancelling sign-in…";
+        model->view.status = L"Cancelling sign-in…";
         break;
-    case Action::StartWithWindows: {
-        bool desired = !config.startWithWindows;
-        if (!options.isolated && !setLaunchAtLogin(desired)) {
-            state.status = L"Check Login Items in System Settings.";
-            break;
-        }
-        config.startWithWindows = desired;
-        if (![self save]) {
-            config.startWithWindows = !desired;
-            if (!options.isolated) setLaunchAtLogin(!desired);
-        }
+    case Action::ToggleStartup:
+        model->toggleStartup(setLaunchAtStartup, L"Check Login Items in System Settings.");
         break;
-    }
     case Action::ThemeAuto:
     case Action::ThemeDark:
-    case Action::ThemeLight: {
-        auto old = config.theme;
-        config.theme = hit.action == Action::ThemeLight ? "light" : hit.action == Action::ThemeDark ? "dark" : "auto";
-        if (![self save]) config.theme = std::move(old);
+    case Action::ThemeLight:
+        model->setTheme(hit.action, true);
         break;
-    }
     case Action::AutoUpdateClis:
-        config.autoUpdateClis = !config.autoUpdateClis;
-        if (![self save]) config.autoUpdateClis = !config.autoUpdateClis;
+        model->toggleSetting(model->config.autoUpdateClis);
         break;
     case Action::UpdateClis: [self updateClis:YES]; break;
     case Action::Hide: [self closeCard]; return;

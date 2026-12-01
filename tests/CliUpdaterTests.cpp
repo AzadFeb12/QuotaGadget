@@ -248,7 +248,7 @@ void cliSettingsTests() {
         return region->rect;
     };
     const auto autoRow = control(Action::AutoUpdateClis);
-    const auto preference = control(Action::StartWithWindows);
+    const auto preference = control(Action::ToggleStartup);
     const auto update = control(Action::UpdateClis);
     const auto toggle = [&](const Rect& row) {
         const auto item = std::find_if(layout.items.begin(), layout.items.end(), [&](const Item& child) {

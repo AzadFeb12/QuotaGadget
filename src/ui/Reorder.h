@@ -26,10 +26,18 @@ public:
     int lifted() const { return raised; }
     int target() const { return destination; }
     bool dragging() const { return held; }
+    void clear() {
+        rows.clear();
+        raised = destination = -1;
+        held = false;
+    }
     template <class T> static void moveToSlot(std::vector<T>& items, int from, int to) {
         auto a = items.begin() + from, b = items.begin() + to;
-        if (a < b) std::rotate(a, a + 1, b + 1);
-        if (b < a) std::rotate(b, a, a + 1);
+        if (a == b) return;
+        T moved = std::move(*a);
+        if (a < b) std::move(a + 1, b + 1, a);
+        else std::move_backward(b, a, a + 1);
+        *b = std::move(moved);
     }
     float offset(int i) const {
         return i >= 0 && static_cast<size_t>(i) < rows.size() ? rows[i].y - i * pitch : 0;
@@ -60,8 +68,7 @@ public:
                 moving = true;
         }
         if (held || moving) return true;
-        rows.clear();
-        raised = destination = -1;
+        clear();
         return false;
     }
 

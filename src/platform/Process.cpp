@@ -76,9 +76,9 @@ struct JobDrain {
     ~JobDrain() {
         if (!updating || completed) return;
         if (!TerminateJobObject(job, 1)) return;
-        const auto until = GetTickCount64() + 1000;
+        const auto until = steadyMillis() + 1000;
         JOBOBJECT_BASIC_ACCOUNTING_INFORMATION info{};
-        while (GetTickCount64() < until &&
+        while (steadyMillis() < until &&
                QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &info, sizeof(info), nullptr) &&
                info.ActiveProcesses)
             Sleep(10);
@@ -106,8 +106,8 @@ bool sendLine(HANDLE pipe, std::string line) {
 
 std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode mode, const std::wstring& cwd,
                                             Environment env, const wchar_t* arguments, CancelToken stop,
-                                            ULONGLONG deadline, const RpcHandshake* rpc) {
-    if (cli.empty() || stop.stop_requested() || (deadline != 0 && GetTickCount64() >= deadline))
+                                            uint64_t deadline, const RpcHandshake* rpc) {
+    if (cli.empty() || stop.stop_requested() || (deadline != 0 && steadyMillis() >= deadline))
         return std::nullopt;
     const bool updating = mode == ProcessMode::Version || mode == ProcessMode::Update;
     auto exe = cli;
@@ -171,9 +171,9 @@ std::optional<std::string> runHiddenProcess(const std::wstring& cli, ProcessMode
     int expected = 1;
     if (!deadline) {
         const auto seconds = mode == ProcessMode::Usage ? 90 : 600;
-        deadline = GetTickCount64() + static_cast<ULONGLONG>(seconds) * 1000;
+        deadline = steadyMillis() + static_cast<uint64_t>(seconds) * 1000;
     }
-    while (!stop.stop_requested() && GetTickCount64() < deadline) {
+    while (!stop.stop_requested() && steadyMillis() < deadline) {
         DWORD available{};
         if (!PeekNamedPipe(reader.value, nullptr, 0, nullptr, &available, nullptr)) {
             if (GetLastError() != ERROR_BROKEN_PIPE) return std::nullopt;

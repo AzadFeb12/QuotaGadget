@@ -8,7 +8,7 @@ namespace qg {
 struct AppConfig {
     std::vector<AccountRow> rows;
     std::optional<double> left, top;
-    bool alwaysOnTop = true, startWithWindows = false, hidden = false;
+    bool alwaysOnTop = true, launchAtStartup = false, hidden = false;
     bool compact = false;
     bool autoUpdateClis = true;
     int64_t lastCliUpdateUtc{}, cliUpdateRetryUtc{};
@@ -19,6 +19,8 @@ struct AppConfig {
     AppConfig(AppConfig&&) noexcept;
     AppConfig& operator=(AppConfig&&) noexcept;
     ~AppConfig();
+    bool hasAntigravity() const;
+    std::vector<AccountRow>::iterator findAccount(const AccountSpec&);
     bool lightTheme(bool appsUseLightTheme) const {
         return theme == "light" || (theme == "auto" && appsUseLightTheme);
     }

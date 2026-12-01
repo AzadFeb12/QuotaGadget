@@ -1,5 +1,6 @@
 #include "Process.h"
 #ifdef _WIN32
+#include "FileSystem.h"
 #include <tlhelp32.h>
 #include <winternl.h>
 #endif
@@ -7,18 +8,19 @@
 namespace qg {
 
 #ifdef _WIN32
-namespace {
-bool equal(std::wstring_view a, std::wstring_view b) {
-    return a.size() == b.size() && CompareStringOrdinal(a.data(), static_cast<int>(a.size()), b.data(),
-                                                        static_cast<int>(b.size()), TRUE) == CSTR_EQUAL;
+bool liveProcess(int64_t pid) {
+    KernelHandle process(OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid)));
+    return process && WaitForSingleObject(process.value, 0) == WAIT_TIMEOUT;
 }
+
+namespace {
 bool codexNode(DWORD pid) {
     KernelHandle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
     if (!process.value) return GetLastError() != ERROR_INVALID_PARAMETER; // The process may have just exited.
     wchar_t image[MAX_PATH];
     DWORD size = MAX_PATH;
     if (QueryFullProcessImageNameW(process.value, 0, image, &size) &&
-        !equal(fileName(std::wstring_view(image, size)), L"node.exe"))
+        !equalPath(fileName(std::wstring_view(image, size)), L"node.exe"))
         return false;
     using Query = NTSTATUS(NTAPI*)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
     const auto module = GetModuleHandleW(L"ntdll.dll");
@@ -45,12 +47,12 @@ bool codexNode(DWORD pid) {
 } // namespace
 
 bool matchesProcess(ProviderKind provider, std::wstring_view image) {
-    if (provider == ProviderKind::Claude) return equal(image, L"claude.exe");
-    if (provider == ProviderKind::Antigravity) return equal(image, L"agy.exe");
+    if (provider == ProviderKind::Claude) return equalPath(image, L"claude.exe");
+    if (provider == ProviderKind::Antigravity) return equalPath(image, L"agy.exe");
     constexpr std::wstring_view prefix = L"codex-", suffix = L"-pc-windows-msvc.exe";
-    return equal(image, L"codex.exe") ||
-           (image.size() > prefix.size() + suffix.size() && equal(image.substr(0, prefix.size()), prefix) &&
-            equal(image.substr(image.size() - suffix.size()), suffix));
+    return equalPath(image, L"codex.exe") ||
+           (image.size() > prefix.size() + suffix.size() && equalPath(image.substr(0, prefix.size()), prefix) &&
+            equalPath(image.substr(image.size() - suffix.size()), suffix));
 }
 
 #endif
@@ -81,7 +83,7 @@ bool isProviderCliInUse(ProviderKind provider) {
     for (BOOL present = Process32FirstW(snapshot.value, &entry); present;
          present = Process32NextW(snapshot.value, &entry)) {
         if (matchesProcess(provider, entry.szExeFile) ||
-            (provider == ProviderKind::Codex && equal(entry.szExeFile, L"node.exe") &&
+            (provider == ProviderKind::Codex && equalPath(entry.szExeFile, L"node.exe") &&
              codexNode(entry.th32ProcessID)))
             return true;
     }

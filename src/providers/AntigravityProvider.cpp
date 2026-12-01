@@ -6,8 +6,6 @@
 #include <stdexcept>
 #ifdef _WIN32
 #include <wincred.h>
-#else
-#include "mac/ProvidersMac.h"
 #endif
 
 namespace qg {
@@ -82,12 +80,15 @@ struct HubFile {
 std::array<HubFile, 10> hubs() {
     std::array<HubFile, 10> matches;
 #ifdef __APPLE__
-    for (auto dir : {under(L"HOME", L".gemini/antigravity/daemon"),
-                     under(L"HOME", L"Library/Application Support/Antigravity/daemon")}) {
+    constexpr RelativeToEnvironment roots[]{{L"HOME", L".gemini/antigravity/daemon"},
+                                            {L"HOME", L"Library/Application Support/Antigravity/daemon"}};
 #else
-    for (auto dir : {under(L"USERPROFILE", L".gemini/antigravity/daemon"),
-                     under(L"LOCALAPPDATA", L"Antigravity/daemon"), under(L"APPDATA", L"Antigravity/daemon")}) {
+    constexpr RelativeToEnvironment roots[]{{L"USERPROFILE", L".gemini/antigravity/daemon"},
+                                            {L"LOCALAPPDATA", L"Antigravity/daemon"},
+                                            {L"APPDATA", L"Antigravity/daemon"}};
 #endif
+    for (const auto& root : roots) {
+        const auto dir = under(root.variable, root.path);
         if (dir.empty() || !isSafeIsolatedPath(dir)) continue;
         visitDirectory(dir, [&](const DirectoryEntry& entry) {
             if (entry.directory || entry.reparsePoint || !entry.name.starts_with(L"hub_") ||
@@ -111,19 +112,12 @@ std::array<HubFile, 10> hubs() {
 Json liveHub(const std::wstring& path) {
     try {
         if (!isSafeIsolatedPath(path) || fileSize(path) > 65536) return {};
-        auto j = parseFileBytes(readFileBytes(path));
+        auto j = readJsonFile(path);
         auto pid = integer(j["pid"], UINT32_MAX);
         if (pid <= 0 || !visibleAscii(j["csrfToken"].stringView()) ||
             (integer(j["httpPort"], 65535) <= 0 && integer(j["httpsPort"], 65535) <= 0))
             return {};
-#ifdef __APPLE__
-        if (mac::liveProcess(pid)) return j;
-#else
-        KernelHandle proc(OpenProcess(SYNCHRONIZE, FALSE, static_cast<DWORD>(pid)));
-        if (!proc) return {};
-        const auto status = WaitForSingleObject(proc.value, 0);
-        if (status == WAIT_TIMEOUT) return j;
-#endif
+        if (liveProcess(pid)) return j;
     } catch (const std::exception&) {
     }
     return {};
@@ -150,7 +144,7 @@ AccountQuota provider::parseDaemon(const Json& summary, const Json& data) {
             if (!enabled(m)) continue;
             auto label = m["label"].text();
 #ifdef __APPLE__
-            std::transform(label.begin(), label.end(), label.begin(), mac::lowerAscii);
+            std::transform(label.begin(), label.end(), label.begin(), lowerAscii);
 #else
             CharLowerBuffA(label.data(), static_cast<DWORD>(label.size()));
 #endif
@@ -188,9 +182,9 @@ std::string provider::agyEmail() {
 }
 #endif
 std::optional<AccountQuota> provider::daemonQuota(CancelToken stop) {
-    const auto deadline = GetTickCount64() + 14000;
+    const auto deadline = steadyMillis() + 14000;
     for (const auto& f : hubs()) {
-        if (f.path.empty() || stop.stop_requested() || GetTickCount64() >= deadline) break;
+        if (f.path.empty() || stop.stop_requested() || steadyMillis() >= deadline) break;
         const auto j = liveHub(f.path);
         if (j.kind != Json::Object) continue;
         auto headers =
@@ -198,7 +192,7 @@ std::optional<AccountQuota> provider::daemonQuota(CancelToken stop) {
                       utf8ToWide(j["csrfToken"].stringView())});
         for (bool tls : {false, true}) {
             const auto port = integer(j[tls ? "httpsPort" : "httpPort"], 65535);
-            if (port < 1 || stop.stop_requested() || GetTickCount64() >= deadline) continue;
+            if (port < 1 || stop.stop_requested() || steadyMillis() >= deadline) continue;
             auto rpc = [&](const wchar_t* method) {
                 return loopbackRequest(
                            static_cast<unsigned short>(port), tls,
@@ -286,7 +280,7 @@ bool provider::authenticateAntigravity(const std::wstring& cli, const std::wstri
     if (!isSafeIsolatedPath(home)) return false;
     createDirectories(home);
     return runHiddenProcess(cli, ProcessMode::Login, home, {}, acpArgs, stop,
-                            GetTickCount64() + 600000, &authHandshake)
+                            steadyMillis() + 600000, &authHandshake)
         .has_value();
 }
 
@@ -296,11 +290,7 @@ std::string provider::agyCommand(bool tier, CancelToken stop) {
         return runHiddenProcess(cli, ProcessMode::Usage, temporaryDirectory(), {}, usageArgs, stop)
             .value_or("");
     auto dir = joinPath(temporaryDirectory(), joinText({L"QuotaGadget-", randomPathId()}));
-#ifdef __APPLE__
-    if (!mac::createPrivateDirectory(dir)) return {};
-#else
-    if (!CreateDirectoryW(dir.c_str(), nullptr)) return {};
-#endif
+    if (!createNewDirectory(dir)) return {};
     struct Cleanup {
         const std::wstring& dir;
         ~Cleanup() { removeTemporaryTree(dir); }
@@ -309,7 +299,7 @@ std::string provider::agyCommand(bool tier, CancelToken stop) {
                cli, ProcessMode::Usage, dir,
                {{homeVariable, dir}, {L"ANTIGRAVITY_GEMINI_DIR", L""}, {L"ANTIGRAVITY_APP_DATA_DIR", L""}},
                tierArgs, stop,
-               GetTickCount64() + 15000, &tierHandshake)
+               steadyMillis() + 15000, &tierHandshake)
         .value_or("");
 }
 AccountQuota provider::fetchAntigravity(bool manual, CancelToken stop, std::string (*cliEmail)(),

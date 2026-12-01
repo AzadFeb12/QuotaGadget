@@ -73,6 +73,10 @@ bool directoryExists(const std::wstring& path) {
     return attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+bool createNewDirectory(const std::wstring& path) {
+    return CreateDirectoryW(path.c_str(), nullptr) != 0;
+}
+
 void createDirectories(const std::wstring& path) {
     if (directoryExists(path)) return;
     const auto parent = parentPath(path);

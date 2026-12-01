@@ -42,7 +42,7 @@ The Finder-launched app resolves CLI executables using the augmented child PATH.
 - `Scheduler` owns SemVer comparison, the periodic and per-provider CLI retry
   schedules, remaining percentages, and reset countdowns.
 
-Core translation units reject Win32 headers at compile time.
+Core translation units reject Win32 headers at compile time. The shared layers never include AppKit host headers.
 
 ## Platform
 
@@ -69,23 +69,23 @@ The providers treat imported default credentials as read-only.
 
 ## Workers and window state
 
-The gadget window thread owns the config, displayed rows, layout, timers, and
-cache writes. `WorkerQueue` uses `CreateThread` and a `std::variant` of typed
-fetch, sign-in, discovery, and CLI update payloads and results.
-Each job owns a `CancelSource`. Its token exposes a manual-reset event to child
-process waits and provider-lock acquisition. Shutdown requests cancellation
-before the queue joins remaining jobs.
+Each native host owns one `AppModel` on its UI thread. The model loads settings and cache,
+applies preference and account changes, and restores rows on a failed settings write.
+It prepares sign-ins and CLI updates and merges typed worker results. A completed result
+identifies the accounts to fetch next, including a manual refresh queued during a poll.
 
-Workers post `WM_APP + 1` to the owning window. The window joins the completed
-worker, then uses `std::visit` to apply its result. Duplicate fetches coalesce,
-with a follow-up when a manual refresh arrives during an automatic fetch.
-A provider's exclusive `SrwLock` serializes refresh, sign-in, and update
+`WorkerTask` runs fetch, sign-in, discovery, and CLI update work on either host.
+Windows uses `WorkerQueue` and posts `WM_APP + 1`. AppKit dispatches completion to the
+main queue. Each job owns a cancellation source. Both hosts wait for outstanding
+jobs at shutdown. A provider's exclusive `SrwLock` serializes refresh, sign-in, and update
 operations. The Antigravity tier cache releases its own lock during CLI work and
 checks a generation counter before accepting an in-flight result.
 
 ## Rendering and interaction
 
 `GadgetLayout` and `SettingsLayout` build DIPs-based hit regions and draw commands.
+`OverlayLayout` builds the shared tooltip and hover bar. Native renderers supply text measurement, and the window shells place the overlays. Tray and status-item summaries come from `GadgetLayout`.
+
 `Renderer` draws Direct2D geometry and DirectWrite text. `Surface` presents a
 premultiplied-alpha WARP swap chain through DirectComposition and uses a layered
 window when composition is unavailable.

@@ -1,12 +1,14 @@
 #include "core/Config.h"
 #include "core/Scheduler.h"
 #include "platform/FileSystem.h"
-#include "ui/Layout.h"
+#include "ui/OverlayLayout.h"
 #ifdef _WIN32
 #include "ui/TooltipWindow.h"
-#endif
 #include "providers/ProviderCommon.h"
 #include "ui/WorkerQueue.h"
+#else
+#include "mac/RendererMac.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -20,24 +22,23 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
-#ifdef _WIN32
 void tooltipPlacement() {
-    constexpr RECT work{-1000, -50, 0, 750};
-    constexpr LONG gap = 8;
+    constexpr ScreenEdges<int> work{-1000, -50, 0, 750};
     constexpr auto side = TooltipPlacement::SideWing;
     constexpr auto bar = TooltipPlacement::HorizontalBar;
-    const auto check = [&](RECT owner, TooltipPlacement mode, POINT expected, SIZE tip = {220, 80}) {
-        for (const POINT anchor : {POINT{-950, 0}, POINT{-50, 700}}) {
-            const auto origin = tooltipOrigin(owner, work, anchor, tip, gap, mode);
+    const auto check = [&](ScreenEdges<int> owner, TooltipPlacement mode, ScreenPoint<int> expected,
+                           int width = 220, int height = 80) {
+        for (const auto anchor : {ScreenPoint<int>{-950, 0}, ScreenPoint<int>{-50, 700}}) {
+            const auto origin = placeTooltipOrigin(owner, work, anchor, width, height, 8, mode);
             require(origin.x == expected.x && origin.y == expected.y &&
-                        origin.x >= work.left && origin.x + tip.cx <= work.right &&
-                        origin.y >= work.top && origin.y + tip.cy <= work.bottom,
+                        origin.x >= work.left && origin.x + width <= work.right &&
+                        origin.y >= work.top && origin.y + height <= work.bottom,
                     "fixed tooltip origin ignores the anchor and stays inside the work area");
         }
     };
     check({-210, 90, -54, 280}, side, {-438, 90});
     check({-944, 90, -788, 280}, side, {-780, 90});
-    check({-760, 690, -230, 730}, side, {-998, 670}, {230, 80});
+    check({-760, 690, -230, 730}, side, {-998, 670}, 230);
     check({-900, 90, -110, 280}, side, {-900, 288});
     check({-890, 660, -90, 730}, side, {-310, 572});
     check({-900, 90, -720, 130}, bar, {-900, 138});
@@ -45,6 +46,9 @@ void tooltipPlacement() {
     check({-238, 700, -58, 740}, bar, {-278, 612});
     check({-1040, -55, -860, -15}, bar, {-1000, -7});
     check({-238, 0, 12, 740}, bar, {-220, -50});
+    const auto origin = placeTooltipOrigin({860.5, 90.0, 1000.0, 180.0}, {0, 0, 1000, 800}, {980, 115.5},
+                                           220.0, 80.0, 6.0, TooltipPlacement::Pointer);
+    require(origin.x == 634.5 && origin.y == 115.5, "pointer tooltip fits left of its owner at fractional coordinates");
 }
 
 void hoveredAccountRows() {
@@ -81,13 +85,14 @@ void hoveredAccountRows() {
     }
 }
 
+#ifdef _WIN32
 LPARAM receiveWorkerMessage(HWND window) {
-    const auto deadline = GetTickCount64() + 5000;
+    const auto deadline = steadyMillis() + 5000;
     for (;;) {
         MSG message{};
         if (PeekMessageW(&message, window, WorkerQueue::finishedMessage, WorkerQueue::finishedMessage, PM_REMOVE))
             return message.lParam;
-        const auto now = GetTickCount64();
+        const auto now = steadyMillis();
         if (now >= deadline) throw std::runtime_error("Timed out waiting for typed worker");
         MsgWaitForMultipleObjects(0, nullptr, FALSE, static_cast<DWORD>(deadline - now), QS_POSTMESSAGE);
     }
@@ -186,20 +191,29 @@ void typedWorker() {
             "Cancelling a typed sign-in wakes its worker");
 }
 
+#endif
+
 void widgetMenuAndTooltips() {
     tooltipPlacement();
     hoveredAccountRows();
+#ifdef _WIN32
     Surface surface;
+    const auto makeTooltip = [&](std::wstring_view text, float height) {
+        return makeTooltipLayout(surface, text, false, 1000, height);
+    };
+#else
+    const auto makeTooltip = [](std::wstring_view text, float height) {
+        return makeMacTooltipLayout(text, false, 1000, height);
+    };
+#endif
     const std::wstring cjk = L"日本語の長い表示名日本語の長い表示名日本語の長い表示名@example.test";
-    const auto measured = makeTooltipLayout(surface, cjk, false, 1000, 200);
+    const auto measured = makeTooltip(cjk, 200);
     require(measured.items.size() == 1 && measured.items.front().text == cjk && measured.items.front().wrap &&
                 measured.items.front().rect.h > 18 && measured.width <= 270,
             "CJK tooltip uses measured glyph width");
 
-    require(makeTooltipLayout(surface, L"Refresh", false, 1000, 200).width < 100,
+    require(makeTooltip(L"Refresh", 200).width < 100,
             "single-word tooltip hugs its measured text");
-    const auto origin = tooltipOrigin({860, 90, 1000, 180}, {0, 0, 1000, 800}, {980, 115}, {220, 80}, 6);
-    require(origin.x == 634 && origin.y == 115, "right-edge tooltip fits left of owner without overlap");
     const auto normal = buildWidgetContextMenu(false);
     const auto compact = buildWidgetContextMenu(true);
     const std::array expectedActions{Action::Refresh, Action::ToggleCompact, Action::Settings,
@@ -242,12 +256,11 @@ void widgetMenuAndTooltips() {
     const auto secondary = formatAccountTooltip(config.rows[layout.hit(86, 20).index], now);
     require(secondary.starts_with(L"Antigravity · Ultra") &&
                 secondary.find(L"Claude 5h · 75%") < secondary.find(L"Claude Wk · 91% · due") &&
-                makeTooltipLayout(surface, secondary, false, 1000, 300).width <= 270,
+                makeTooltip(secondary, 300).width <= 270,
             "Legacy secondary pool uses consistent order and fits the tooltip");
     const auto tray = formatTraySummary({ag}, now);
     require(tray.find(L"Claude 5h 75%") < tray.find(L"Claude Wk 91%") && tray.find(L"Claude/GPT") == tray.npos,
             "tray uses canonical quota labels and order");
 }
 
-#endif
 } // namespace qg::test

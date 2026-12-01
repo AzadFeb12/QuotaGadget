@@ -31,6 +31,7 @@ void cliSettingsTests();
 void providerParserTests();
 void windowChrome();
 void coreContracts();
+void appModelTests();
 void typedWorker();
 void widgetMenuAndTooltips();
 void popupMenuLayout();
@@ -112,6 +113,13 @@ void configRoundTrip() {
     Fixture f;
     Json legacy = Json::parse(
         R"({"accounts":[],"autoUpdateClis":true,"lastCliUpdateUtc":"2030-01-12T05:12:01Z","left":-28.25,"future":{"x":[0,1e900,"🎵"]}})");
+#ifdef _WIN32
+    constexpr auto startup = "startWithWindows", foreignStartup = "launchAtLogin";
+#else
+    constexpr auto startup = "launchAtLogin", foreignStartup = "startWithWindows";
+#endif
+    legacy.setFlag(startup, true);
+    legacy.setString(foreignStartup, "untouched");
     Json a = Json::object();
     a.set("provider", Json::str("codex"));
     a.set("profileDir", Json::str(wideToUtf8(f.profile.wstring())));
@@ -122,12 +130,16 @@ void configRoundTrip() {
     legacy.set("accounts", std::move(accounts));
     writeFileAtomic(f.config, legacy.dump());
     AppConfig c = loadConfigFile(f.config);
+    check(c.launchAtStartup, "read this platform's startup preference");
+    c.launchAtStartup = false;
     check(c.theme == "auto" && c.alwaysOnTop && !c.hidden && c.left == -28.25 && !c.top, "legacy defaults");
     std::reverse(c.rows.begin(), c.rows.end());
     c.theme = "light";
     c.compact = true;
     saveConfigFile(f.config, c);
     auto saved = Json::parse(readFileBytes(f.config));
+    check(!saved[startup].flag(true) && saved[foreignStartup].text() == "untouched",
+          "persist startup preference while preserving the other platform's key");
     check(saved["future"].dump() == legacy["future"].dump() && saved["autoUpdateClis"].flag() &&
               saved["lastCliUpdateUtc"].value == legacy["lastCliUpdateUtc"].value,
           "preserve unknown settings");
@@ -349,9 +361,10 @@ int runAll() {
 #endif
                           {"CLI update settings", cliSettingsTests},
                           {"portable core contracts", qg::test::coreContracts},
+                          {"shared application model", appModelTests},
+                          {"widget context menu and account tooltips", qg::test::widgetMenuAndTooltips},
 #ifdef _WIN32
                           {"typed worker execution and cancellation", qg::test::typedWorker},
-                          {"widget context menu and account tooltips", qg::test::widgetMenuAndTooltips},
                           {"popup menu model and layout", popupMenuLayout},
                           {"popup menu placement and keyboard navigation", popupMenuNavigation},
 #else

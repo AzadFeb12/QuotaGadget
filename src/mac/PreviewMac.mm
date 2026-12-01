@@ -74,7 +74,7 @@ void save(const std::filesystem::path& file, const Layout& base, const Layout* o
 }
 
 Layout quickMenuPreview(const View& view) {
-    Builder menu(view);
+    Builder menu(view.light);
     menu.out.width = 160;
     menu.out.cornerRadius = 9;
     float y = 5;
@@ -95,9 +95,7 @@ Layout quickMenuPreview(const View& view) {
 
 void testMacRenderer() {
     for (bool light : {false, true}) {
-        View view;
-        view.light = light;
-        Builder scene(view);
+        Builder scene(light);
         scene.out.glass = false;
         scene.out.width = scene.out.height = 32;
         scene.out.viewport = {0, 0, 16, 32};
@@ -146,7 +144,7 @@ int renderMacPreviews(const char* directory) {
                     save(dir / (prefix + (compact ? "compact.png" : "radial.png")), card);
                     view.hoveredRow = 1;
                     const auto hovered = makeLayout(config, view);
-                    auto bar = makeMacHoverBarLayout(light, compact, 0);
+                    auto bar = makeHoverBarLayout(light, true, compact, 0);
                     if (!compact) save(dir / (prefix + "radial-hover.png"), hovered, nullptr, {}, &bar);
                     const auto tip = makeMacTooltipLayout(formatAccountTooltip(config.rows[1], view.now), light, 1000, 800);
                     const auto owner = CGRectMake(compact ? 100 : 700, 500, hovered.width, hovered.height);

@@ -1,15 +1,11 @@
-#include "ProvidersMac.h"
 #include "providers/ProviderCommon.h"
 #include "platform/Process.h"
 #include <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
-#include <cerrno>
 #include <climits>
 #include <cstdlib>
-#include <signal.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 namespace qg {
 namespace {
@@ -41,16 +37,6 @@ Json readService(NSString* service) {
 }
 } // namespace
 
-char mac::lowerAscii(char c) noexcept {
-    return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
-}
-
-bool mac::isExecutable(const std::wstring& path) {
-    const auto bytes = wideToUtf8(path);
-    struct stat info{};
-    return stat(bytes.c_str(), &info) == 0 && S_ISREG(info.st_mode) && access(bytes.c_str(), X_OK) == 0;
-}
-
 std::wstring provider::findExecutableOnPath(const std::wstring& name) {
     const auto paths = cliSearchPath();
     std::wstring_view remaining(paths);
@@ -59,7 +45,7 @@ std::wstring provider::findExecutableOnPath(const std::wstring& name) {
         const auto dir = remaining.substr(0, colon);
         if (dir.starts_with(L"/")) {
             auto candidate = joinPath(dir, name);
-            if (mac::isExecutable(candidate)) return candidate;
+            if (isExecutable(candidate)) return candidate;
         }
         if (colon == remaining.npos) break;
         remaining.remove_prefix(colon + 1);
@@ -73,18 +59,18 @@ std::wstring provider::findProviderCli(ProviderKind p) {
     if (!cli.empty()) return cli;
     if (p == ProviderKind::Claude) {
         auto local = under(L"HOME", L".local/bin/claude");
-        return mac::isExecutable(local) ? local : findDesktopClaude();
+        return isExecutable(local) ? local : findDesktopClaude();
     }
     if (p == ProviderKind::Antigravity) {
         auto local = under(L"HOME", L".antigravity/bin/agy");
-        if (mac::isExecutable(local)) return local;
+        if (isExecutable(local)) return local;
     }
     const std::wstring bundled = p == ProviderKind::Codex ? L"/Applications/Codex.app/Contents/Resources/codex"
                                        : L"/Applications/Antigravity.app/Contents/Resources/app/bin/agy";
-    return mac::isExecutable(bundled) ? bundled : std::wstring{};
+    return isExecutable(bundled) ? bundled : std::wstring{};
 }
 
-bool mac::desktopManaged(const std::wstring& cli) {
+bool provider::desktopManaged(const std::wstring& cli) {
     char resolved[PATH_MAX];
     if (!realpath(wideToUtf8(cli).c_str(), resolved)) return false;
     const auto path = utf8ToWide(resolved);
@@ -94,7 +80,7 @@ bool mac::desktopManaged(const std::wstring& cli) {
 }
 
 std::optional<std::string> provider::runCodexUpdate(const std::wstring& cli, const std::wstring& dir,
-                                                    CancelToken stop, ULONGLONG deadline) {
+                                                    CancelToken stop, uint64_t deadline) {
     const auto prefix = parentPath(dir);
     const auto package = joinPath(prefix, L"lib/node_modules/@openai/codex/bin/codex.js");
     struct stat installed{}, npmEntry{};
@@ -109,22 +95,14 @@ std::optional<std::string> provider::runCodexUpdate(const std::wstring& cli, con
     return runHiddenProcess(cli, ProcessMode::Update, dir, {}, L"update", stop, deadline);
 }
 
-bool mac::liveProcess(int64_t pid) {
-    return pid > 0 && pid <= INT_MAX && (kill(static_cast<pid_t>(pid), 0) == 0 || errno == EPERM);
-}
-
-bool mac::createPrivateDirectory(const std::wstring& path) {
-    return mkdir(wideToUtf8(path).c_str(), 0700) == 0;
-}
-
-bool mac::hasDefaultClaudeKeychainItem() {
+bool provider::hasDefaultClaudeKeychainItem() {
     @autoreleasepool {
         return SecItemCopyMatching((__bridge CFDictionaryRef)passwordQuery(@"Claude Code-credentials", false),
                                    nullptr) == errSecSuccess;
     }
 }
 
-Json mac::claudeKeychainCredentials(const std::wstring& isolatedProfile) {
+Json provider::claudeKeychainCredentials(const std::wstring& isolatedProfile) {
     @autoreleasepool {
         if (isolatedProfile.empty()) return readService(@"Claude Code-credentials");
         // Claude scopes the service to the first eight hex digits of SHA-256(CLAUDE_CONFIG_DIR).

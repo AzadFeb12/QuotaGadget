@@ -1,17 +1,11 @@
-#ifdef _WIN32
 #include "GadgetWindow.h"
 #include <windowsx.h>
-#else
-#include "Layout.h"
-#endif
 #include "core/Scheduler.h"
 #include <algorithm>
 #include <cmath>
-#include <ctime>
 
 namespace qg {
 
-#ifdef _WIN32
 int GadgetWindow::pixels(float dip) const {
     return static_cast<int>(std::lround(dip * dpi / 96.0f));
 }
@@ -29,12 +23,12 @@ void GadgetWindow::arrange(bool transition) {
     MONITORINFO info{sizeof(info), {}, {}, 0};
     bool monitor = GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &info) != FALSE;
     if (monitor) {
-        view.maxHeight = dips(info.rcWork.bottom - info.rcWork.top) - 8;
-        view.maxWidth = dips(info.rcWork.right - info.rcWork.left) - 8;
+        model.view.maxHeight = dips(info.rcWork.bottom - info.rcWork.top) - 8;
+        model.view.maxWidth = dips(info.rcWork.right - info.rcWork.left) - 8;
     }
-    view.now = nowEpochSeconds();
-    layout = makeLayout(config, view);
-    view.scroll = layout.scroll;
+    model.view.now = nowEpochSeconds();
+    layout = makeLayout(model.config, model.view);
+    model.view.scroll = layout.scroll;
     const int w = pixels(layout.width), h = pixels(layout.height);
     int x = r.left, y = r.top;
     if (monitor && !captured) {
@@ -56,68 +50,29 @@ void GadgetWindow::arrange(bool transition) {
     if (hoverBar.visible()) updateHoverBar();
 }
 void GadgetWindow::theme() {
-    view.light = config.lightTheme(systemUsesLightTheme(L"AppsUseLightTheme"));
+    model.view.light = model.config.lightTheme(systemUsesLightTheme(L"AppsUseLightTheme"));
     lightTray = systemUsesLightTheme(L"SystemUsesLightTheme");
-    applyFramelessChrome(hwnd, view.light);
+    applyFramelessChrome(hwnd, model.view.light);
 }
-#endif
-std::wstring formatTraySummary(const std::vector<AccountRow>& rows, int64_t now) {
-    std::wstring result = L"Quota";
-    for (size_t i = 0; i < rows.size() && result.size() < 127; ++i) {
-        const auto& row = rows[i];
-        result += L'\n';
-        result += utf8ToWide(shortAccountLabel(rows, i));
-        result += L' ';
-        if (row.quota.windows.empty()) {
-            result += L"—";
-            continue;
-        }
-        int64_t next = 0;
-        forEachQuotaWindow(row.quota, [&](const QuotaWindow& w) {
-            result += quotaWindowLabel(w.name);
-            result += L' ';
-            appendNumber(result, remainingPercent(w));
-            result += L"% ";
-            if (w.resetEpoch > now && (!next || w.resetEpoch < next)) next = w.resetEpoch;
-        });
-        if (next) {
-            tm local{};
-#ifdef _WIN32
-            if (localtime_s(&local, &next) == 0) {
-#else
-            const time_t seconds = next;
-            if (localtime_r(&seconds, &local)) {
-#endif
-                wchar_t stamp[32];
-                if (wcsftime(stamp, 32, L"%a %H:%M", &local)) {
-                    result += L"· ";
-                    result += stamp;
-                }
-            }
-        }
-    }
-    return result.substr(0, 127);
-}
-#ifdef _WIN32
 void GadgetWindow::updateTray() {
-    if (options.noTray || closing) return;
-    tray.update(hwnd, dpi, trayEvent, lightTray, formatTraySummary(config.rows, view.now).c_str());
+    if (model.options.noTray || closing) return;
+    tray.update(hwnd, dpi, trayEvent, lightTray, formatTraySummary(model.config.rows, model.view.now).c_str());
 }
 void GadgetWindow::visibility(bool show) {
     if (!show && !tray) {
-        view.status = L"The notification area is unavailable.";
+        model.view.status = L"The notification area is unavailable.";
         arrange();
         return;
     }
     if (!show) {
         settings.stopReorder();
-        view.hovered = false;
+        model.view.hovered = false;
         clearTip();
         hideHoverBar();
     }
     ShowWindow(hwnd, show ? SW_SHOW : SW_HIDE);
-    config.hidden = !show;
-    save();
+    model.config.hidden = !show;
+    model.saveConfigChecked();
     if (show) SetForegroundWindow(hwnd);
 }
 void GadgetWindow::trayMenu() {
@@ -126,16 +81,15 @@ void GadgetWindow::trayMenu() {
     hideHoverBar();
     POINT point{};
     if (GetCursorPos(&point))
-        menu.show(hwnd, point, true, config.theme == "auto" ? lightTray : view.light,
-                  buildTrayContextMenu(IsWindowVisible(hwnd), config.compact));
+        menu.show(hwnd, point, true, model.config.theme == "auto" ? lightTray : model.view.light,
+                  buildTrayContextMenu(IsWindowVisible(hwnd), model.config.compact));
 }
 
 void GadgetWindow::widgetMenu(POINT point) {
     if (closing) return;
     clearTip();
     hideHoverBar();
-    menu.show(hwnd, point, false, view.light, buildWidgetContextMenu(config.compact));
+    menu.show(hwnd, point, false, model.view.light, buildWidgetContextMenu(model.config.compact));
 }
 
-#endif
 } // namespace qg
