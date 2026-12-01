@@ -6,8 +6,8 @@
 #endif
 #include <algorithm>
 #include <cstdio>
-#include <thread>
 #include <filesystem>
+#include <future>
 
 namespace qg::test {
 
@@ -266,20 +266,25 @@ void atomicWrite() {
     }
     check(readFileBytes(f.config) == "previous", "failed replace kept old data");
     check(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}) == 1, "clean failed temporary");
-    std::exception_ptr failure;
-    std::thread another([&] {
-        try {
-            writeFileAtomic(f.config, std::string(64000, 'a'));
-        } catch (...) {
-            failure = std::current_exception();
-        }
-    });
-    writeFileAtomic(f.config, std::string(64000, 'b'));
-    another.join();
-    if (failure) std::rethrow_exception(failure);
-    auto data = readFileBytes(f.config);
-    check(data == std::string(64000, 'a') || data == std::string(64000, 'b'),
-          "concurrent writes keep one complete result");
+    const std::string first(64000, 'a'), second(64000, 'b');
+    for (int iteration = 0; iteration < 32; ++iteration) {
+        std::promise<void> ready, start;
+        auto workerReady = ready.get_future();
+        auto startWriting = start.get_future();
+        auto another = std::async(std::launch::async, [&] {
+            ready.set_value();
+            startWriting.wait();
+            writeFileAtomic(f.config, first);
+        });
+        workerReady.wait();
+        start.set_value();
+        writeFileAtomic(f.config, second);
+        another.get();
+        const auto data = readFileBytes(f.config);
+        check(data == first || data == second, "concurrent writes keep one complete result");
+    }
+    check(std::distance(fs::directory_iterator(f.root), fs::directory_iterator{}) == 1,
+          "concurrent writes leave no temporary files");
 }
 void timestampsAndLabels() {
     check(formatIsoTimestamp(parseIsoTimestamp("2030-01-01T01:01:45.123+01:00")) == "2030-01-01T00:01:45Z",

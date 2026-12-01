@@ -112,6 +112,7 @@ The resulting native PE must be smaller than 307,200 bytes.
 The production image has standard Windows PE sections and imports only inbox DLLs.
 
 The build runs `QuotaGadgetTests.exe` for unit tests. With `-RenderPreviews`, it
-also runs that executable in preview mode to render eight widget, Settings, and
-menu images plus the tray icon sheet. Preview fixtures and PNG encoding stay with
+also runs that executable in preview mode to render 15 PNGs. These cover the
+normal, hover, compact, Settings, and menu views in both themes, four tooltip
+previews, and the tray icon sheet. Preview fixtures and PNG encoding stay with
 the test executable.

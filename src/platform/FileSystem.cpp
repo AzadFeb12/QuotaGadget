@@ -93,7 +93,8 @@ std::wstring normalizeFullPath(const std::wstring& path) {
 }
 
 bool isSafeIsolatedPath(const std::wstring& path) {
-    if (pathRoot(path).empty() || path.find(L'\0') != path.npos || path.starts_with(L"\\\\?\\") ||
+    const auto rootLength = pathRoot(path).size();
+    if (!rootLength || path.find(L'\0') != path.npos || path.starts_with(L"\\\\?\\") ||
         path.starts_with(L"\\\\.\\"))
         return false;
     for (auto current = path;; current = parentPath(current)) {
@@ -106,7 +107,7 @@ bool isSafeIsolatedPath(const std::wstring& path) {
             if (!missing(GetLastError())) return false;
         } else if (attrs & FILE_ATTRIBUTE_REPARSE_POINT)
             return false;
-        if (current == pathRoot(current)) return true;
+        if (current.size() == rootLength) return true;
     }
 }
 
@@ -193,9 +194,15 @@ void writeFileAtomic(const std::wstring& path, std::string_view data) {
     const bool written = WriteFile(file.value, data.data(), static_cast<DWORD>(data.size()), &done, nullptr) &&
                          done == data.size() && FlushFileBuffers(file.value);
     file.close();
-    if (written && isSafeIsolatedPath(path) &&
-        MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        return;
+    if (written) {
+        for (int attempts = 8; isSafeIsolatedPath(path);) {
+            if (MoveFileExW(temp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                return;
+            // NTFS can briefly deny a competing replacement while its rename completes.
+            if (GetLastError() != ERROR_ACCESS_DENIED || --attempts == 0) break;
+            Sleep(5);
+        }
+    }
     DeleteFileW(temp.c_str());
     invalidPath();
 }
