@@ -48,7 +48,6 @@ using KernelHandle = UniqueHandle<HANDLE, CloseHandle, true>;
 using RegKeyHandle = UniqueHandle<HKEY, RegCloseKey>;
 using WinHttpHandle = UniqueHandle<HINTERNET, WinHttpCloseHandle>;
 using IconHandle = UniqueHandle<HICON, DestroyIcon>;
-using MenuHandle = UniqueHandle<HMENU, DestroyMenu>;
 using FindHandle = UniqueHandle<HANDLE, FindClose, true>;
 
 class CancelSource;

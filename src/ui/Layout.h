@@ -29,6 +29,7 @@ enum class Action {
     UpdateClis,
     CliStatus,
     Hide,
+    Show,
     Quit
 };
 
@@ -114,8 +115,11 @@ struct MenuItem {
     Action action;
     const wchar_t* label;
     bool checked = false;
+    bool destructive = false;
 };
-std::array<MenuItem, 6> buildWidgetContextMenu(bool compact);
+using MenuItems = std::array<MenuItem, 6>;
+MenuItems buildWidgetContextMenu(bool compact);
+MenuItems buildTrayContextMenu(bool visible, bool compact);
 std::wstring formatAccountTooltip(const AccountRow&, int64_t now);
 std::wstring formatTraySummary(const std::vector<AccountRow>&, int64_t now);
 std::wstring quotaWindowLabel(std::string_view name);

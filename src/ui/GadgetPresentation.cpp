@@ -103,38 +103,18 @@ void GadgetWindow::visibility(bool show) {
     if (show) SetForegroundWindow(hwnd);
 }
 void GadgetWindow::trayMenu() {
-    MenuHandle menu(CreatePopupMenu());
-    if (!menu) return;
-    AppendMenuW(menu.value, MF_STRING, 1, IsWindowVisible(hwnd) ? L"Hide gadget" : L"Show gadget");
-    AppendMenuW(menu.value, MF_STRING, 2, L"Refresh");
-    AppendMenuW(menu.value, MF_STRING, 3, L"Settings");
-    AppendMenuW(menu.value, MF_STRING, 4, L"Quit");
+    if (closing) return;
+    clearTip();
     POINT point{};
-    GetCursorPos(&point);
-    const auto choice = showPopupMenu(hwnd, menu.value, point);
-    if (choice == 1) visibility(!IsWindowVisible(hwnd));
-    if (choice == 2) refresh(true);
-    if (choice == 3) {
-        if (!IsWindowVisible(hwnd)) visibility(true);
-        activate({Action::Settings, -1, {}});
-    }
-    if (choice == 4) close();
+    if (GetCursorPos(&point))
+        menu.show(hwnd, point, true, config.theme == "auto" ? lightTray : view.light,
+                  buildTrayContextMenu(IsWindowVisible(hwnd), config.compact));
 }
 
 void GadgetWindow::widgetMenu(POINT point) {
+    if (closing) return;
     clearTip();
-    MenuHandle menu(CreatePopupMenu());
-    if (!menu) return;
-    const auto items = buildWidgetContextMenu(config.compact);
-    for (size_t i = 0; i < items.size(); ++i) {
-        const auto& item = items[i];
-        if (!item.label)
-            AppendMenuW(menu.value, MF_SEPARATOR, 0, nullptr);
-        else
-            AppendMenuW(menu.value, MF_STRING | (item.checked ? MF_CHECKED : 0), i + 1, item.label);
-    }
-    const auto choice = showPopupMenu(hwnd, menu.value, point);
-    if (choice > 0 && static_cast<size_t>(choice) <= items.size()) activate({items[choice - 1].action, -1, {}});
+    menu.show(hwnd, point, false, view.light, buildWidgetContextMenu(config.compact));
 }
 
 } // namespace qg

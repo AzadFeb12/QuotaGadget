@@ -15,6 +15,7 @@ void GadgetWindow::close() {
     settings.stopReorder();
     for (UINT_PTR id : {pollTimer, clockTimer, spinTimer, cliTimer}) KillTimer(hwnd, id);
     jobs.cancelAll();
+    menu.hide();
     clearTip();
     ShowWindow(hwnd, SW_HIDE);
     if (jobs.empty()) DestroyWindow(hwnd);
@@ -134,7 +135,7 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
         mouseMove(lp);
         return 0;
     case WM_MOUSEHOVER:
-        hover(lp);
+        if (!menu.visible()) hover(lp);
         return 0;
     case WM_MOUSELEAVE:
         clearTip();
@@ -169,6 +170,9 @@ LRESULT GadgetWindow::message(UINT msg, WPARAM wp, LPARAM lp) {
             visibility(!IsWindowVisible(hwnd));
         else if (lp == WM_RBUTTONUP)
             trayMenu();
+        return 0;
+    case PopupMenuWindow::selected:
+        if (!closing) activate({static_cast<Action>(wp), -1, {}});
         return 0;
     case WM_CLOSE:
         close();

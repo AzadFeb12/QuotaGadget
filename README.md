@@ -18,7 +18,7 @@ A **299 KiB** native Windows desktop widget for live **Codex**, **Claude Code**,
 | --- | --- |
 | Switch **Normal ↔ Compact** | Double-click widget, click `⌃` / `⌄`, or right-click → **Compact mode** |
 | Inspect reset times & tier | Hover any account row or Compact micro-ring |
-| Quick menu | Right-click anywhere on the widget (**Refresh / Compact mode / Settings / Hide / Quit**) |
+| Quick menu | Right-click the widget or the tray icon. Use arrow keys, Home, or End to move, Enter or Space to select, and Esc to dismiss. |
 | Move widget / Reorder accounts | Drag widget anywhere · Drag `⋮⋮` rows in **Settings** (`Esc` cancels) |
 | Hide / Show | Click the system tray icon |
 
@@ -32,7 +32,7 @@ Use a Windows x64 Visual Studio Native Tools shell (MSVC + Windows SDK) or a sta
 powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1
 ```
 
-- Runs all 26 native C++20 unit test groups and outputs `dist\QuotaGadget.exe` (enforcing `< 300 KiB` and `/W4 /WX`).
+- Runs all 28 native C++20 unit test groups and outputs `dist\QuotaGadget.exe` (enforcing `< 300 KiB` and `/W4 /WX`).
 - Optional flags: `-OutDir obj\stage` (build without replacing `dist\QuotaGadget.exe`), `-RenderPreviews obj\v1-previews` (generate 192 DPI synthetic PNG previews).
 - Isolated preview run (no live network/CLI calls): `.\dist\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray`. Use your own synthetic `accounts.json` and sibling `cache.json` to preview populated rows.
 

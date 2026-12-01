@@ -48,7 +48,7 @@ Core translation units reject Win32 headers at compile time.
   job object. It bounds command runtime, reads stdout in chunks, and exchanges
   JSON-RPC lines for provider handshakes.
 - `ProcessDetection` checks running CLI identities before updates. `Http` owns
-  WinHTTP requests. `System` handles the tray icon, popup menus, theme preference,
+  WinHTTP requests. `System` handles the tray icon, theme preference,
   and Windows startup registration.
 
 ## Providers
@@ -89,6 +89,9 @@ composition before regular invalidation resumes. A rounded glass fill and
 transparent corners define the perimeter. `TooltipWindow` uses a frameless
 popup. It measures text with the same DirectWrite formats as the renderer,
 fits it to the monitor, and places the popup clear of the owner where space allows.
+The widget and tray share `PopupMenuWindow` for their context menus. It uses the
+same renderer and glass surface, fits the anchor monitor's work area, and posts
+the selected action to the gadget after dismissing.
 
 ## Native release
 
@@ -103,6 +106,6 @@ The resulting native PE must be smaller than 307,200 bytes.
 The production image has standard Windows PE sections and imports only inbox DLLs.
 
 The build runs `QuotaGadgetTests.exe` for unit tests. With `-RenderPreviews`, it
-also runs that executable in preview mode to render the six widget and Settings
-images plus the tray icon sheet. Preview fixtures and PNG encoding stay with
+also runs that executable in preview mode to render eight widget, Settings, and
+menu images plus the tray icon sheet. Preview fixtures and PNG encoding stay with
 the test executable.

@@ -57,14 +57,6 @@ void TrayIcon::remove(HWND window) {
     installed = false;
 }
 
-int showPopupMenu(HWND window, HMENU menu, POINT screenPoint) {
-    SetForegroundWindow(window);
-    const auto result = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON, screenPoint.x,
-                                       screenPoint.y, 0, window, nullptr);
-    PostMessageW(window, WM_NULL, 0, 0);
-    return result;
-}
-
 int windowMessageLoop() {
     MSG message{};
     BOOL status;

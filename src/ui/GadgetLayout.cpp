@@ -259,13 +259,17 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
     return tip;
 }
 
-std::array<MenuItem, 6> buildWidgetContextMenu(bool compact) {
+MenuItems buildTrayContextMenu(bool visible, bool compact) {
     return {{{Action::Refresh, L"Refresh"},
              {Action::ToggleCompact, L"Compact mode", compact},
              {Action::Settings, L"Settings"},
              {Action::Surface, nullptr},
-             {Action::Hide, L"Hide"},
-             {Action::Quit, L"Quit"}}};
+             {visible ? Action::Hide : Action::Show, visible ? L"Hide gadget" : L"Show gadget"},
+             {Action::Quit, L"Quit", false, true}}};
+}
+
+MenuItems buildWidgetContextMenu(bool compact) {
+    return buildTrayContextMenu(true, compact);
 }
 
 Layout makeLayout(const AppConfig& config, const View& view) {

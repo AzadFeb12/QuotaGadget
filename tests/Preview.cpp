@@ -1,4 +1,5 @@
 #include "Preview.h"
+#include "ui/PopupMenuWindow.h"
 #include "ui/RenderGraphics.h"
 #include "platform/FileSystem.h"
 #include <wincodec.h>
@@ -117,6 +118,7 @@ int renderAllPreviews(const std::wstring& directory) {
     try {
         createDirectories(directory);
         Renderer renderer;
+        Surface menuSurface;
         std::tm local{};
         local.tm_year = 126;
         local.tm_mon = 2;
@@ -163,6 +165,8 @@ int renderAllPreviews(const std::wstring& directory) {
             config.theme = light ? "light" : "dark";
             view.face = Face::Settings;
             savePreviewPng(renderer, makeLayout(config, view), joinPath(directory, prefix + L"settings.png"));
+            savePreviewPng(renderer, makePopupMenuLayout(menuSurface, buildWidgetContextMenu(true), light, 192, 0),
+                           joinPath(directory, prefix + L"menu.png"));
         }
         savePreviewPng(renderer, makeIconSheetLayout(), joinPath(directory, L"icon-b1-sheet.png"));
         return 0;

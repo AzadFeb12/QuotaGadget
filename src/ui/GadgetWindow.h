@@ -1,5 +1,6 @@
 #pragma once
 #include "TooltipWindow.h"
+#include "PopupMenuWindow.h"
 #include "WorkerQueue.h"
 #include "SettingsController.h"
 #include "platform/FileSystem.h"
@@ -37,6 +38,7 @@ private:
     Layout layout;
     Surface surface;
     TooltipWindow tooltip;
+    PopupMenuWindow menu;
     SettingsController settings{*this};
     Hit pressed;
     POINT start{};

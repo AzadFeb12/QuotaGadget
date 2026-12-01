@@ -131,14 +131,14 @@ void widgetMenuAndTooltips() {
     const std::array expectedActions{Action::Refresh, Action::ToggleCompact, Action::Settings,
                                      Action::Surface, Action::Hide,          Action::Quit};
     const std::array<std::wstring_view, 6> expectedLabels{L"Refresh", L"Compact mode", L"Settings",
-                                                          L"",        L"Hide",         L"Quit"};
+                                                          L"",        L"Hide gadget",  L"Quit"};
     for (size_t i = 0; i < normal.size(); ++i) {
         require(normal[i].action == expectedActions[i] && compact[i].action == expectedActions[i] &&
                     (normal[i].label ? std::wstring_view(normal[i].label) : L"") == expectedLabels[i] &&
                     !normal[i].checked && compact[i].checked == (i == 1),
                 "Widget context menu order and checked state");
     }
-    require(!normal[3].label && !compact[3].label, "Native menu separator");
+    require(!normal[3].label && !compact[3].label, "Widget menu separator");
     constexpr int64_t now = 1800000000;
     AccountRow codex{{ProviderKind::Codex, {}}, {}};
     codex.quota.email = "sample@example.test";

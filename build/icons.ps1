@@ -91,7 +91,7 @@ function New-IconFrame([int]$size, [string]$kind) {
     return ,$data
 }
 foreach ($kind in 'Gadget','TrayDark','TrayLight') {
-    $sizes = if ($kind -eq 'Gadget') { @(16,24,32,48,256) } else { @(16,24,32,48) }
+    $sizes = if ($kind -eq 'Gadget') { @(16,24,32,48,160) } else { @(16,24,32,48) }
     $stream = [MemoryStream]::new()
     $writer = [BinaryWriter]::new($stream)
     $writer.Write([uint16]0)

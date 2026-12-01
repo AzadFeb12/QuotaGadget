@@ -28,6 +28,8 @@ void windowChrome();
 void coreContracts();
 void typedWorker();
 void widgetMenuAndTooltips();
+void popupMenuLayout();
+void popupMenuNavigation();
 namespace {
 void check(bool condition, const char* failure) {
     if (!condition) throw std::runtime_error(failure);
@@ -314,7 +316,9 @@ int runAll() {
                           {"CLI update settings", cliSettingsTests},
                           {"portable core contracts", qg::test::coreContracts},
                           {"typed worker execution and cancellation", qg::test::typedWorker},
-                          {"widget context menu and account tooltips", qg::test::widgetMenuAndTooltips}};
+                          {"widget context menu and account tooltips", qg::test::widgetMenuAndTooltips},
+                          {"popup menu model and layout", popupMenuLayout},
+                          {"popup menu placement and keyboard navigation", popupMenuNavigation}};
     int failed = 0;
     for (const auto& test : cases) {
         try {

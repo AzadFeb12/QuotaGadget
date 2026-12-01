@@ -18,7 +18,6 @@ private:
     bool installed = false;
 };
 
-int showPopupMenu(HWND window, HMENU menu, POINT screenPoint);
 int windowMessageLoop();
 
 } // namespace qg

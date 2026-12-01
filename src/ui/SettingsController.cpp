@@ -38,6 +38,7 @@ void GadgetWindow::activate(const Hit& button) {
         refresh(true);
         return;
     case Action::ToggleCompact:
+        if (!IsWindowVisible(hwnd)) visibility(true);
         config.compact = !config.compact;
         if (save()) {
             if (view.face == Face::Settings) settings.stopReorder();
@@ -48,6 +49,7 @@ void GadgetWindow::activate(const Hit& button) {
         }
         break;
     case Action::Settings:
+        if (!IsWindowVisible(hwnd)) visibility(true);
         view.face = Face::Settings;
         view.scroll = 0;
         break;
@@ -58,6 +60,9 @@ void GadgetWindow::activate(const Hit& button) {
         break;
     case Action::Hide:
         visibility(false);
+        return;
+    case Action::Show:
+        visibility(true);
         return;
     case Action::Quit:
         close();
