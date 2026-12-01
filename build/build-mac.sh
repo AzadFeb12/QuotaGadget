@@ -66,4 +66,9 @@ iconutil -c icns "$iconset" -o "$assets/AppIcon.icns"
 codesign --force --deep -s - "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
 echo "Signed Universal executable: $(stat -f %z "$exe") bytes"
-ditto -c -k --keepParent "$app" dist/QuotaGadget-macOS.zip
+rm -rf "$obj/dmg" && mkdir -p "$obj/dmg"
+ditto "$app" "$obj/dmg/QuotaGadget.app"
+ln -s /Applications "$obj/dmg/Applications"
+rm -f dist/QuotaGadget.dmg && hdiutil create -volname "QuotaGadget" -srcfolder "$obj/dmg" -ov -format UDZO dist/QuotaGadget.dmg >/dev/null
+hdiutil imageinfo dist/QuotaGadget.dmg >/dev/null
+echo "DMG package: $(stat -f %z dist/QuotaGadget.dmg) bytes"

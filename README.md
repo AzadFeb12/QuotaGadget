@@ -40,8 +40,21 @@ A Windows desktop widget and macOS menu-bar popover for live **Codex**, **Claude
 
 ## Quick Start
 
-1. Choose your download on the [releases page](https://github.com/TomGuo15/QuotaGadget/releases/latest). On Windows, run `QuotaGadget.exe`. On macOS 13 or newer, unzip `QuotaGadget-macOS.zip`, move `QuotaGadget.app` into Applications and open it. The ad-hoc signed Universal app supports Intel and Apple silicon.
-2. Existing local logins are detected automatically; add or reorder accounts anytime in **Settings**.
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/TomGuo15/QuotaGadget/main/install.ps1 | iex
+```
+
+**macOS 13+ (Terminal):**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/TomGuo15/QuotaGadget/main/install.sh | sh
+```
+
+Re-run the same command to upgrade in place. The installers verify the downloaded package against `SHA256SUMS.txt` before replacing it. You can also download `QuotaGadget.exe` or `QuotaGadget.dmg` directly from [Releases](https://github.com/TomGuo15/QuotaGadget/releases/latest). On macOS, open the disk image and drag `QuotaGadget.app` into Applications. The ad-hoc signed Universal app supports Intel and Apple silicon.
+
+Existing local logins are detected automatically; add or reorder accounts anytime in **Settings**.
 
 On macOS, click the menu-bar gauge to open or close the popover. Right-click or Control-click it for Refresh now, Compact mode, Settings, and Quit. The popover stays open during sign-in. Settings includes Launch at login.
 
@@ -75,7 +88,7 @@ On macOS with Xcode Command Line Tools installed, run the following from the rep
 bash build/build-mac.sh --render-previews obj/mac-previews
 ```
 
-The script runs native tests, verifies both architectures and the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget-macOS.zip`. Omit the preview option to skip the 2× PNGs.
+The script runs native tests, verifies both architectures and the ad-hoc signature, and packages `dist/QuotaGadget.app` and `dist/QuotaGadget.dmg`. Omit the preview option to skip the 2× PNGs.
 
 ## Architecture
 
