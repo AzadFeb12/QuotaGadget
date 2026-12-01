@@ -1,46 +1,45 @@
 # QuotaGadget
 
-QuotaGadget v1.0 displays remaining quota for Codex, Claude Code, and Antigravity accounts on the Windows desktop. The standalone x64 executable uses C++20, Direct2D, and DirectComposition. It refreshes on launch and every five minutes.
+A **299 KiB** native Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity** quota tracking. Written in pure C++20 with Direct2D and DirectComposition — zero .NET runtime, zero VC++ Redistributable, zero external DLLs.
 
-## Radial modes and controls
+## Highlights
 
-- **Normal** stacks provider rings with 5-hour and weekly percentages and reset countdowns. Hover to reveal **Refresh**, **Compact**, and **Settings**.
-- **Compact** shows a horizontal row of micro-rings and each account’s weekly percentage when available. Click the down chevron to expand. If the accounts exceed the available width, scroll to see the rest.
+- **Tiny & self-contained:** Single unpacked x64 `QuotaGadget.exe` (`299 KiB`), ~10 MiB RAM, Windows 10/11 OS-inbox DLLs only.
+- **2-mode Radial UI:** Frameless zero-outline glass in **Normal** (vertical `5h` → `Wk` rings & countdowns) and **Compact** (horizontal micro-rings capsule), with **Auto / Dark / Light** themes.
+- **Multi-account & auto-import:** Auto-imports existing Codex, Claude, and Antigravity logins on first launch; supports multiple isolated Codex/Claude profiles and live Antigravity daemon / `agy` CLI detection.
+- **Background CLI auto-updates:** Quietly updates Codex, Claude, and `agy` every 12h (with a 1h retry if a CLI is actively in use) — toggleable or triggered manually in Settings.
 
-Double-click either mode to switch. Hover over a Normal account row or Compact micro-ring for its identity, provider, tier, remaining percentages, countdowns, and local reset times. The tooltip also shows saved Codex resets and marks stale quota.
+## Quick Start
 
-Right-click the widget for **Refresh**, **Compact mode**, **Settings**, **Hide**, and **Quit**. The menu checks **Compact mode** when it is active.
+1. Download **`QuotaGadget.exe`** from [Releases](https://github.com/TomGuo15/QuotaGadget/releases/latest) and run it (no installer required).
+2. Existing local logins are detected automatically; add or reorder accounts anytime in **Settings**.
 
-Drag the surface to move the gadget. To reorder accounts, open **Settings** and drag an account by its grip. Release to save the order or press Esc to cancel. Click the tray icon to show or hide the gadget. Right-click it for visibility, refresh, Settings, and Quit.
+| Action | Gesture |
+| --- | --- |
+| Switch **Normal ↔ Compact** | Double-click widget, click `⌃` / `⌄`, or right-click → **Compact mode** |
+| Inspect reset times & tier | Hover any account row or Compact micro-ring |
+| Quick menu | Right-click anywhere on the widget (**Refresh / Compact mode / Settings / Hide / Quit**) |
+| Move widget / Reorder accounts | Drag widget anywhere · Drag `⋮⋮` rows in **Settings** (`Esc` cancels) |
+| Hide / Show | Click the system tray icon |
 
-## Accounts and preferences
+Data is stored locally in `%APPDATA%\QuotaGadget\` (`accounts.json`, `cache.json`, `profiles\`). Imported default CLI logins stay read-only.
 
-In Settings, add a provider to import its available default login or start a browser sign-in. Imported default profiles are read-only. Additional Codex and Claude accounts have their own CLI profiles. For an owned Codex profile, the gadget can read quota from the local Codex CLI when the direct usage request yields no usable data. Removing an account clears its cached quota and keeps the profile on disk. Claude can use local Claude Desktop usage history. For Antigravity, the gadget checks the running daemon first, then tries the installed `agy` CLI.
+## Build & Test
 
-Settings also controls Always on top, Start with Windows, and the Auto, Dark, and Light themes. Auto follows the Windows app theme. Preferences and account order are stored in `%APPDATA%\QuotaGadget\accounts.json`, cached quotas in the adjacent `cache.json`, and additional CLI profiles under `profiles`. The saved `collapsed` preference restores Compact mode.
+Use a Windows x64 Visual Studio Native Tools shell (MSVC + Windows SDK) or a staged portable toolchain:
 
-## Build and test
+```powershell
+powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1
+```
 
-Use a Windows x64 Visual Studio Native Tools shell with MSVC and the Windows SDK, or the staged portable toolchain in this checkout.
+- Runs all 26 native C++20 unit test groups and outputs `dist\QuotaGadget.exe` (enforcing `< 300 KiB` and `/W4 /WX`).
+- Optional flags: `-OutDir obj\stage` (build without replacing `dist\QuotaGadget.exe`), `-RenderPreviews obj\v1-previews` (generate 192 DPI synthetic PNG previews).
+- Isolated preview run (no live network/CLI calls): `.\dist\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray`. Use your own synthetic `accounts.json` and sibling `cache.json` to preview populated rows.
 
-~~~powershell
-powershell -ExecutionPolicy Bypass -File build\build-cpp.ps1 -RenderPreviews obj\v1-previews
-~~~
+## Architecture
 
-The script runs the native tests and writes `dist\QuotaGadget.exe`. It links an unpacked x64 PE against the Windows inbox Universal CRT and enforces a 300 KiB limit. Pass `-OutDir obj\stage` to build without replacing the current executable.
+Strict 4-layer one-way layout (`src/core` ← `src/platform` ← `src/providers` ← `src/ui`, entrypoint in `src/app`, assets in `resources`). See [ARCHITECTURE.md](ARCHITECTURE.md).
 
-The preview option uses the test executable to render seven PNGs at 192 DPI with synthetic data. It covers Normal, Compact, and Settings in both themes and includes a tray icon sheet.
+---
 
-To inspect the gadget with synthetic data, point it at a separate settings file outside the normal application data folder. Isolated mode displays the sibling `cache.json`, skips live provider requests and sign-in, and saves preferences locally. The optional tray flag suppresses the notification icon.
-
-~~~powershell
-.\dist\QuotaGadget.exe --isolated --config .\obj\sample\accounts.json --no-tray
-~~~
-
-## Source layout
-
-The four layers live in `src/core`, `src/platform`, `src/providers`, and `src/ui`. The Windows entry point is in `src/app`, with the manifest and images in `resources`. See [ARCHITECTURE.md](ARCHITECTURE.md) for dependency, rendering, and worker details.
-
-QuotaGadget uses unofficial provider endpoints. Product names and logos belong to their respective owners.
-
-[MIT License](LICENSE)
+Uses unofficial provider endpoints; product names and logos belong to their respective owners. [MIT License](LICENSE).
