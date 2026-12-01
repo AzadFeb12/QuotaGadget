@@ -16,6 +16,95 @@ bool sameBounds(Rect a, Rect b) {
     return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
 }
 
+void savedResetBadgeTests() {
+    AppConfig config;
+    View view;
+    view.now = 1000;
+    for (auto provider : {ProviderKind::Codex, ProviderKind::Claude, ProviderKind::Antigravity}) {
+        auto& row = config.rows.emplace_back();
+        row.account.provider = provider;
+        row.quota.windows = {{provider == ProviderKind::Antigravity ? "Gemini Week" : "Week", 0, 86400}};
+        row.quota.resetExpiries = {172800, 345600};
+        row.quota.savedResets = 0;
+        const auto emptyTip = formatAccountTooltip(row, view.now);
+        require((emptyTip.find(L"\n0 saved resets") != emptyTip.npos) == (provider == ProviderKind::Codex),
+                "only Codex includes a zero saved reset count in the tooltip");
+        row.quota.savedResets = 2;
+        const auto tip = formatAccountTooltip(row, view.now);
+        const auto expiry = tip.find(L"\n2 saved resets · exp. ");
+        require(expiry != tip.npos && tip.find(L", ", expiry) != tip.npos,
+                "every provider includes the count and both expiry dates in the tooltip");
+    }
+    for (bool compact : {false, true}) {
+        config.compact = compact;
+        for (bool light : {false, true}) {
+            view.light = light;
+            for (auto& row : config.rows) row.quota.savedResets = -1;
+            const auto unknown = makeLayout(config, view);
+            for (auto& row : config.rows) row.quota.savedResets = 0;
+            const auto empty = makeLayout(config, view);
+            require(empty.items.size() == unknown.items.size() &&
+                        std::none_of(empty.items.begin(), empty.items.end(), [](const Item& item) {
+                            return item.ink == Ink::Glass || item.ink == Ink::Accent || item.text == L"0";
+                        }),
+                    "zero and unknown reset counts leave the rings bare");
+            for (int count : {2, 12}) {
+                for (auto& row : config.rows) row.quota.savedResets = count;
+                const auto layout = makeLayout(config, view);
+                require(layout.width == empty.width && layout.height == empty.height &&
+                            (compact ? layout.height == 40 : layout.width == 156) &&
+                            sameBounds(layout.viewport, empty.viewport) && layout.items.size() == empty.items.size() + 9,
+                        "the three badges add only paint marks and preserve gadget dimensions");
+                for (size_t i = 0; i < layout.items.size(); ++i) {
+                    const auto& fill = layout.items[i];
+                    if (fill.ink != Ink::Accent) continue;
+                    const auto& icon = layout.items.at(i - 2);
+                    const auto& halo = layout.items.at(i - 1);
+                    const auto& label = layout.items.at(i + 1);
+                    const float h = compact ? 12.0f : 14.0f;
+                    const float w = count > 9 ? (compact ? 17.0f : 20.0f) : h;
+                    const float right = icon.rect.x + (compact ? 21.0f : 28.5f);
+                    const float bottom = icon.rect.y + (compact ? 21.5f : 28.5f);
+                    require(fill.mark == Mark::Box && fill.radius == h / 2 &&
+                                sameBounds(fill.rect, {right - w, bottom - h, w, h}) &&
+                                fill.rgb == (light ? std::optional<uint32_t>{0x2563eb} : std::nullopt) &&
+                                halo.mark == Mark::Box && halo.ink == Ink::Glass && halo.radius == h / 2 + 1.5f &&
+                                sameBounds(halo.rect, {right - w - 1.5f, bottom - h - 1.5f, w + 3, h + 3}),
+                            "badge pill and glass halo fit the bottom-right corner of each ring");
+                    require(label.mark == Mark::Text && label.text == (count > 9 ? L"9+" : L"2") &&
+                                label.size == (compact ? 8 : 9) && label.bold && label.mono &&
+                                label.align == Align::Center && label.ink == (light ? Ink::White : Ink::DarkInk) &&
+                                sameBounds(label.rect, fill.rect),
+                            "saved reset count is centered in contrasting tabular text and caps at 9+");
+                    const auto& next = layout.items.at(i + 2);
+                    const auto& clip = layout.viewport;
+                    require(halo.rect.x >= clip.x && halo.rect.y >= clip.y && right + 1.5f <= clip.x + clip.w &&
+                                bottom + 1.5f <= clip.y + clip.h && right + 1.5f <= next.rect.x &&
+                                bottom + 1.5f < icon.rect.y + (compact ? 26.5f : 32.0f),
+                            "badges clear the text column, viewport edges and the normal row divider");
+                }
+                require(std::count_if(layout.items.begin(), layout.items.end(), [](const Item& item) {
+                            return item.mark == Mark::Box && item.ink == Ink::Accent;
+                        }) == 3,
+                        "Codex, Claude and Antigravity each have a badge in both modes");
+            }
+        }
+    }
+    view.maxWidth = 95;
+    view.scroll = 20;
+    const auto partial = makeLayout(config, view);
+    require(std::none_of(partial.items.begin(), partial.items.end(), [](const Item& item) {
+                return item.ink == Ink::Accent;
+            }),
+            "a badge intersecting the compact viewport edge is hidden as a unit");
+    view.scroll = 9999;
+    const auto end = makeLayout(config, view);
+    require(std::count_if(end.items.begin(), end.items.end(), [](const Item& item) {
+                return item.ink == Ink::Accent;
+            }) == 1 && end.hit(25, 21).index == 2,
+            "the last compact account shows its complete badge at the scroll limit");
+}
+
 void hoverBarLayoutTests() {
     constexpr RECT work{-1920, -100, 0, 900};
     const auto above = placeHoverBarRect({-170, -74, -14, 60}, work, 76, 26);
@@ -129,6 +218,7 @@ void layoutTests() {
                 tip.find(L" (") != tip.npos,
             "saved reset history and exact local times are present");
     require(tip.find(L"Cached quota") != tip.npos, "stale data is identified in the account tooltip");
+    savedResetBadgeTests();
     hoverBarLayoutTests();
 }
 

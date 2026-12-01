@@ -35,7 +35,9 @@ std::wstring timeText(const std::tm& time, const wchar_t* format) {
     return buffer;
 }
 std::wstring percent(const QuotaWindow& window) {
-    return joinText({wideNumber(remainingPercent(window)), L"%"});
+    auto label = wideNumber(remainingPercent(window));
+    label += L'%';
+    return label;
 }
 
 struct PrimaryWindows {
@@ -66,13 +68,14 @@ struct GadgetBuilder : Builder {
         pct.mono = true;
         pct.rgb = quotaGradient(v.light, static_cast<float>(remainingPercent(w)) / 100);
     }
-    void radialValue(const QuotaWindow& w, std::wstring label, float y) {
-        text({52, y, 18, 19}, std::move(label), 11, Ink::SecondaryText).mono = true;
+    void radialValue(const QuotaWindow& w, std::wstring_view label, float y) {
+        text({52, y, 18, 19}, label, 11, Ink::SecondaryText).mono = true;
         quotaPercent({73, y, 31, 19}, w, Align::Right);
         text({107, y, 38, 19}, formatCountdown(w.resetEpoch, v.now), 11, Ink::SecondaryText, false, Align::Right)
             .mono = true;
     }
-    void gaugeIcon(ProviderKind provider, const PrimaryWindows& windows, Rect gauge, float stroke, float icon) {
+    void gaugeIcon(ProviderKind provider, const PrimaryWindows& windows, Rect gauge, float stroke, float icon,
+                   int savedResets) {
         auto arc = [&](const QuotaWindow& w, float start, float sweep) {
             auto& item = add(Mark::Arc, gauge);
             item.radius = (gauge.w - stroke) / 2;
@@ -91,6 +94,29 @@ struct GadgetBuilder : Builder {
         }
         const float inset = (gauge.w - icon) / 2;
         add(providerMark(provider), {gauge.x + inset, gauge.y + inset, icon, icon});
+        if (savedResets > 0) resetBadge(gauge, savedResets);
+    }
+    void resetBadge(Rect gauge, int count) {
+        struct Style {
+            float right, bottom, height, overflowWidth, fontSize;
+        };
+        // The halo ends at the adjacent text column in each mode.
+        static constexpr Style styles[]{{39.5f, 39.5f, 14, 6, 9}, {27.5f, 28, 12, 5, 8}};
+        const bool compact = gauge.w == 26;
+        const auto& style = styles[compact];
+        const bool capped = count > 9;
+        const float radius = style.height / 2;
+        const float width = style.height + (capped ? style.overflowWidth : 0);
+        const float right = gauge.x + style.right;
+        const Rect pill{right - width, gauge.y + style.bottom - style.height, width, style.height};
+        const Rect halo{pill.x - 1.5f, pill.y - 1.5f, pill.w + 3, pill.h + 3};
+        if (compact && (halo.x < out.viewport.x || right + 1.5f > out.viewport.x + out.viewport.w)) return;
+        box(halo, Ink::Glass, radius + 1.5f);
+        auto& fill = add(Mark::Box, pill, Ink::Accent, radius);
+        if (v.light) fill.rgb = 0x2563eb;
+        static constexpr wchar_t digits[] = L"0123456789+";
+        const std::wstring_view label{digits + (capped ? 9 : count), capped ? 2u : 1u};
+        text(pill, label, style.fontSize, v.light ? Ink::White : Ink::DarkInk, true, Align::Center).mono = true;
     }
     void normal() {
         out.width = 156;
@@ -106,25 +132,25 @@ struct GadgetBuilder : Builder {
             const bool ag = row.account.provider == ProviderKind::Antigravity;
             const auto windows = primaryWindows(row);
             const float top = y;
-            gaugeIcon(row.account.provider, windows, {11, y, 38, 38}, 4, 16);
+            gaugeIcon(row.account.provider, windows, {11, y, 38, 38}, 4, 16, row.quota.savedResets);
             if (windows.five && windows.week) {
                 radialValue(*windows.five, L"5h", y);
                 radialValue(*windows.week, L"Wk", y + 19);
             } else if (const auto* single = windows.single()) {
                 radialValue(*single,
-                            windows.five   ? L"5h"
-                            : windows.week ? L"Wk"
+                            windows.five   ? std::wstring_view{L"5h"}
+                            : windows.week ? std::wstring_view{L"Wk"}
                                            : quotaWindowLabel(single->name),
                             y + 9.5f);
             } else {
-                std::wstring status;
+                std::wstring_view status;
                 if (ag && !row.quota.windows.empty())
                     status = L"Gemini unavailable";
                 else if (row.quota.fetchedEpoch || !row.quota.error.empty())
                     status = L"Quota unavailable";
                 else
                     status = L"Loading…";
-                text({52, y, 93, 38}, std::move(status), 11, Ink::SecondaryText);
+                text({52, y, 93, 38}, status, 11, Ink::SecondaryText);
             }
             y += 38;
             if (ag) {
@@ -168,7 +194,7 @@ struct GadgetBuilder : Builder {
             if (x + pitch <= out.viewport.x) continue;
             const auto& row = cfg.rows[i];
             const auto windows = primaryWindows(row);
-            gaugeIcon(row.account.provider, windows, {x, 7, 26, 26}, 2.8f, 13);
+            gaugeIcon(row.account.provider, windows, {x, 7, 26, 26}, 2.8f, 13, row.quota.savedResets);
             const Rect value{x + 29, 0, 32, out.height};
             if (const auto* primary = windows.week ? windows.week : windows.single())
                 quotaPercent(value, *primary, Align::Left, 13);
@@ -234,9 +260,9 @@ std::wstring formatAccountTooltip(const AccountRow& row, int64_t now) {
             tip += L')';
         }
     });
-    if (row.account.provider == ProviderKind::Codex && quota.savedResets >= 0) {
+    if (quota.savedResets > 0 || (quota.savedResets == 0 && row.account.provider == ProviderKind::Codex)) {
         tip += L'\n';
-        tip += wideNumber(quota.savedResets);
+        appendNumber(tip, quota.savedResets);
         tip += quota.savedResets == 1 ? L" saved reset" : L" saved resets";
         const wchar_t* separator = L" · exp. ";
         for (const auto expiry : quota.resetExpiries) {
