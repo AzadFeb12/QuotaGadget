@@ -1,13 +1,42 @@
 # QuotaGadget
 
-A **299 KiB** native Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity** quota tracking. Written in pure C++20 with Direct2D and DirectComposition — zero .NET runtime, zero VC++ Redistributable, zero external DLLs.
+A Windows desktop widget for live **Codex**, **Claude Code**, and **Antigravity** quota tracking.
 
-## Highlights
-
-- **Tiny & self-contained:** Single unpacked x64 `QuotaGadget.exe` (`299 KiB`), ~10 MiB RAM, Windows 10/11 OS-inbox DLLs only.
-- **2-mode Radial UI:** Frameless zero-outline glass in **Normal** (vertical `5h` → `Wk` rings & countdowns) and **Compact** (horizontal micro-rings capsule), with **Auto / Dark / Light** themes.
-- **Multi-account & auto-import:** Auto-imports existing Codex, Claude, and Antigravity logins on first launch; supports multiple isolated Codex/Claude profiles and live Antigravity daemon / `agy` CLI detection.
-- **Background CLI auto-updates:** Quietly updates Codex, Claude, and `agy` every 12h (with a 1h retry if a CLI is actively in use) — toggleable or triggered manually in Settings.
+<table>
+  <tr>
+    <td align="center" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-radial-hover.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-radial-hover.png">
+        <img alt="Normal mode with floating hover toolbar" src="docs/screenshots/dark-radial-hover.png" width="160">
+      </picture>
+      <br><sub><b>Normal</b></sub>
+    </td>
+    <td align="center" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-compact.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-compact.png">
+        <img alt="Compact mode" src="docs/screenshots/dark-compact.png" width="215">
+      </picture>
+      <br><sub><b>Compact</b></sub>
+      <br><br>
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-menu.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-menu.png">
+        <img alt="Tray and widget context menu" src="docs/screenshots/dark-menu.png" width="170">
+      </picture>
+      <br><sub><b>Tray &amp; Context Menu</b></sub>
+    </td>
+    <td align="center" valign="middle">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/dark-settings.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/screenshots/light-settings.png">
+        <img alt="Settings" src="docs/screenshots/dark-settings.png" width="220">
+      </picture>
+      <br><sub><b>Settings</b></sub>
+    </td>
+  </tr>
+</table>
 
 ## Quick Start
 
